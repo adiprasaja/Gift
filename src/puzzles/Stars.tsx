@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { evidenceOf } from '../store'
 import { sfx } from '../sfx'
 import { Shell, useWrong } from './Shell'
+import { snd } from '../audio'
 
 // Rasi berbentuk angka 6 di langit Prambanan (koordinat viewBox 300×400).
 const STARS: [number, number][] = [
@@ -29,8 +30,8 @@ function decoys() {
   return out
 }
 
-const HIT = 18 // jangkauan jari ke bintang (satuan viewBox)
-const PASS = 13 // jangkauan saat jari lewat sambil menggeser
+const HIT = 24 // jangkauan jari ke bintang (satuan viewBox), longgar supaya nyaman
+const PASS = 18 // jangkauan saat jari lewat sambil menggeser
 
 export default function Stars() {
   const ev = evidenceOf('prambanan')
@@ -48,6 +49,22 @@ export default function Stars() {
   const linesRef = useRef<string[]>([])
   const drag = useRef<{ from: number | null; moved: boolean; x: number; y: number } | null>(null)
   const solved = EDGES.every((e) => lines.includes(e))
+  // tahap 1: langit berkabut, cari bintang terang pakai teropong
+  const [found, setFound] = useState<number[]>([])
+  const [lens, setLens] = useState<[number, number]>([150, 150])
+  const searching = found.length < STARS.length
+  const look = (e: React.PointerEvent) => {
+    const pt = toView(e)
+    setLens(pt)
+    const hit = STARS.findIndex(([x, y], i) => !found.includes(i) && Math.hypot(x - pt[0], y - pt[1]) < 26)
+    if (hit >= 0) {
+      const n = [...found, hit]
+      setFound(n)
+      setPing({ i: hit, k: Date.now() })
+      snd.note(n.length % 5)
+      if (n.length === STARS.length) setTimeout(() => snd.good(), 200)
+    }
+  }
 
   const select = (i: number | null) => {
     selRef.current = i
@@ -92,6 +109,10 @@ export default function Stars() {
   }
 
   const down = (e: React.PointerEvent) => {
+    if (searching) {
+      svg.current!.setPointerCapture(e.pointerId)
+      return look(e)
+    }
     if (solved) return
     const pt = toView(e)
     const s = nearest(pt, HIT)
@@ -116,6 +137,7 @@ export default function Stars() {
   }
 
   const move = (e: React.PointerEvent) => {
+    if (searching) return look(e)
     const pt = toView(e)
     if (selRef.current !== null) setFinger(pt)
     const d = drag.current
@@ -128,6 +150,7 @@ export default function Stars() {
   }
 
   const up = (e: React.PointerEvent) => {
+    if (searching) return
     const d = drag.current
     drag.current = null
     setFinger(null)
@@ -139,9 +162,10 @@ export default function Stars() {
   }
 
   return (
-    <Shell ev={ev} solved={solved} shaking={shaking}>
-      <div className={'sky' + (solved ? ' done' : '')}>
+    <Shell ev={ev} solved={solved} shaking={shaking} steps={['cari bintang', 'sambungkan rasi']} step={searching ? 0 : 1}>
+      <div className={'sky' + (solved ? ' done' : '') + (searching ? ' foggy' : '')}>
         <img src="/img/prambanan.webp" alt="malam di Prambanan" />
+        {searching && <div className="fog" style={{ '--lx': `${(lens[0] / 300) * 100}%`, '--ly': `${(lens[1] / 400) * 100}%` } as React.CSSProperties} />}
         <svg
           viewBox="0 0 300 400"
           ref={svg}
@@ -151,9 +175,11 @@ export default function Stars() {
           onPointerCancel={() => (drag.current = null)}
           onPointerLeave={() => !drag.current && setFinger(null)}
         >
-          {dim.map(([x, y], i) => (
-            <circle key={'d' + i} cx={x} cy={y} r={1.6} className="dim" />
-          ))}
+          <g clipPath={searching ? 'url(#lens)' : undefined}>
+            {dim.map(([x, y], i) => (
+              <circle key={'d' + i} cx={x} cy={y} r={1.6} className="dim" />
+            ))}
+          </g>
           {lines.map((k) => {
             const [a, b] = k.split('-').map(Number)
             return <line key={k} x1={STARS[a][0]} y1={STARS[a][1]} x2={STARS[b][0]} y2={STARS[b][1]} className="link" pathLength={1} />
@@ -165,15 +191,34 @@ export default function Stars() {
           {bad && (
             <line x1={STARS[bad[0]][0]} y1={STARS[bad[0]][1]} x2={STARS[bad[1]][0]} y2={STARS[bad[1]][1]} className="bad" />
           )}
+          <defs>
+            <clipPath id="lens">
+              <circle cx={lens[0]} cy={lens[1]} r={44} />
+            </clipPath>
+          </defs>
+          {searching && <circle cx={lens[0]} cy={lens[1]} r={44} className="lens-ring" />}
           {STARS.map(([x, y], i) => (
-            <g key={i} className={'star' + (sel === i ? ' sel' : '')}>
-              <circle cx={x} cy={y} r={3.6} className="core" style={{ animationDelay: `${i * 0.37}s` }} />
+            <g key={i} className={'star' + (sel === i ? ' sel' : '') + (searching && found.includes(i) ? ' found' : '')} clipPath={searching && !found.includes(i) ? 'url(#lens)' : undefined}>
+              {/* halo lembut supaya bintang jelas terlihat di langit malam */}
+              <circle cx={x} cy={y} r={13} className="halo" />
+              <circle cx={x} cy={y} r={5.4} className="core" style={{ animationDelay: `${i * 0.37}s` }} />
+              {/* area sentuh lebih besar dari bintangnya */}
+              <circle cx={x} cy={y} r={18} className="hit" />
             </g>
           ))}
         </svg>
       </div>
+      {searching && !solved && (
+        <p className="star-count" aria-live="polite">
+          <b>{found.length}</b>/{STARS.length} bintang
+        </p>
+      )}
       <p className="react">
-        {solved ? `angka ${ev.digit}.` : note ?? msg ?? `${lines.length} / ${EDGES.length} garis tersambung · geser jari antar bintang`}
+        {solved
+          ? `angka ${ev.digit}.`
+          : searching
+            ? 'langitnya berkabut. geser teropong untuk mencari bintang terang'
+            : (note ?? msg ?? `${lines.length} / ${EDGES.length} garis tersambung · geser jari antar bintang`)}
       </p>
     </Shell>
   )

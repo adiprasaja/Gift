@@ -1,12 +1,30 @@
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { useSettings } from './settings'
 
-// Suara malam yang pelan di meja. Hanya bisa mulai setelah ketukan pertama (aturan audio iOS).
+// Suara malam yang pelan di meja laptop (fase desktop / arsip). Musik & suasana desa ada di
+// src/audio; berkas ini juga menyimpan status bisu (tombol ♪) yang dipakai seluruh audio.
 let el: HTMLAudioElement | null = null
+let bedOn = false
 const VOLUME = 0.18
 
-export const useAmbient = create<{ muted: boolean }>(() => ({ muted: false }))
+// status bisu disimpan, jadi tetap bisu setelah halaman dimuat ulang
+export const useAmbient = create<{ muted: boolean }>()(persist((): { muted: boolean } => ({ muted: false }), { name: 'gift-muted' }))
+const vol = () => VOLUME * useSettings.getState().music
+useSettings.subscribe((s, p) => {
+  if (s.music !== p.music && el && !el.paused && !useAmbient.getState().muted) el.volume = vol()
+})
+
+/** dipanggil sutradara audio: suara malam hanya di layar laptop */
+export function setNightBed(on: boolean) {
+  if (on === bedOn) return
+  bedOn = on
+  if (on) startAmbient()
+  else stopAmbient()
+}
 
 export function startAmbient() {
+  if (!bedOn) return
   if (!el) {
     el = new Audio('/sfx/night.mp3')
     el.loop = true
@@ -14,7 +32,7 @@ export function startAmbient() {
   }
   if (useAmbient.getState().muted) return
   el.play().catch(() => {})
-  fade(VOLUME)
+  fade(vol())
 }
 
 export function stopAmbient() {

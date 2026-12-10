@@ -1,0 +1,61 @@
+import { useEffect } from 'react'
+import { motion } from 'motion/react'
+import { catDo, closeCatMenu, useCatMenu } from '../catmenu'
+import { useGame } from '../store'
+import { useDialog } from '../dialog'
+
+const INFO = {
+  choco: { name: 'Choco', sub: 'kucing oren, teman jalanmu', play: 'lempar bola', color: '#e08a2e' },
+  cotton: { name: 'Cotton', sub: 'kucing putih, si pemalu', play: 'main benang', color: '#8a8fa3' },
+}
+const MOOD = ['masih malu-malu', 'mulai kenal', 'suka sama kamu', 'akrab', 'sayang banget', 'sahabat sejati ♥']
+
+// Menu interaksi saat kucing diketuk dari dekat.
+export default function CatMenu() {
+  const cat = useCatMenu((s) => s.cat)
+  const busy = useCatMenu((s) => s.busy)
+  const bond = useGame((s) => (cat ? s.bond[cat] : 0))
+  const treats = useGame((s) => s.treats)
+  const phase = useGame((s) => s.phase)
+  // pindah adegan: menu ditutup
+  useEffect(() => closeCatMenu(), [phase])
+  const talk = useDialog((s) => s.lines.length > 0)
+  if (!cat || talk) return null
+  const i = INFO[cat]
+  const lvl = Math.floor(bond)
+  return (
+    <motion.div className="cat-menu" initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} role="dialog" aria-label={`main dengan ${i.name}`}>
+      <div className="cm-head">
+        <b style={{ color: i.color }}>{i.name}</b>
+        <span className="cm-bond" aria-label={`kedekatan ${lvl} dari 5`}>
+          {[0, 1, 2, 3, 4].map((k) => (
+            <i key={k} className={k < lvl ? 'on' : k < bond ? 'half' : ''}>
+              ♥
+            </i>
+          ))}
+        </span>
+        <small>{MOOD[Math.min(5, lvl)]}</small>
+        <button className="cm-x" onClick={closeCatMenu} aria-label="tutup">
+          ×
+        </button>
+      </div>
+      <div className="cm-acts">
+        <button disabled={busy} onClick={() => catDo(cat, 'pet')}>
+          elus
+        </button>
+        <button disabled={busy} onClick={() => catDo(cat, 'treat')} data-n={treats}>
+          camilan <em>{treats}</em>
+        </button>
+        <button disabled={busy} onClick={() => catDo(cat, 'play')}>
+          {i.play}
+        </button>
+        <button disabled={busy || bond < 2} onClick={() => catDo(cat, 'jump')} title={bond < 2 ? 'butuh kedekatan 2♥' : ''}>
+          {bond < 2 ? '🔒 ' : ''}lompat!
+        </button>
+        <button disabled={busy || bond < 4} onClick={() => catDo(cat, 'roll')} title={bond < 4 ? 'butuh kedekatan 4♥' : ''}>
+          {bond < 4 ? '🔒 ' : ''}guling!
+        </button>
+      </div>
+    </motion.div>
+  )
+}

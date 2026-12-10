@@ -67,6 +67,15 @@ export default function Archive() {
             className="ghost"
             onClick={() => {
               startAmbient()
+              go('interior')
+            }}
+          >
+            {TEXT.backInside}
+          </button>
+          <button
+            className="ghost"
+            onClick={() => {
+              startAmbient()
               restart()
             }}
           >

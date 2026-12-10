@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { earn } from '../stickers'
 import { evidenceOf } from '../store'
 import { sfx } from '../sfx'
 import { Shell } from './Shell'
+import { snd } from '../audio'
 
 // Arah sebagai bit: atas 1, kanan 2, bawah 4, kiri 8.
 const N = 1
@@ -28,6 +30,10 @@ const SOLUTION: Record<string, number> = {
   '3,4': N | S,
 }
 
+// hati kecil di sepanjang rute, diambil motor saat lewat
+const HEARTS = new Set([1 * COLS + 1, 2 * COLS + 2, 3 * COLS + 2])
+const PAR = 12 // putaran minimum kira-kira
+
 const turn = (m: number, n: number) => {
   for (let i = 0; i < n % 4; i++) m = rotCW(m)
   return m
@@ -51,7 +57,8 @@ function build() {
 // Urutan BFS dari start, dipakai juga untuk menyalakan jalan berurutan.
 function connected(tiles: number[]) {
   const on = new Map<number, number>()
-  if (!(tiles[0] & N)) return { on, done: false }
+  const parent = new Map<number, number>()
+  if (!(tiles[0] & N)) return { on, done: false, path: [] as number[] }
   const queue = [0]
   on.set(0, 0)
   while (queue.length) {
@@ -67,12 +74,16 @@ function connected(tiles: number[]) {
       const j = ny * COLS + nx
       if (tiles[j] & OPP[d] && !on.has(j)) {
         on.set(j, on.get(i)! + 1)
+        parent.set(j, i)
         queue.push(j)
       }
     }
   }
   const last = COLS * ROWS - 1
-  return { on, done: on.has(last) && !!(tiles[last] & S) }
+  const done = on.has(last) && !!(tiles[last] & S)
+  const path: number[] = []
+  if (done) for (let c: number | undefined = last; c !== undefined; c = parent.get(c)) path.unshift(c)
+  return { on, done, path }
 }
 
 function Road({ m }: { m: number }) {
@@ -91,24 +102,55 @@ export default function Route() {
   const ev = evidenceOf('route')
   const { base, turns: initial } = useMemo(build, [])
   const [turns, setTurns] = useState(initial)
+  const [moves, setMoves] = useState(0)
   const tiles = base.map((m, i) => turn(m, turns[i]))
-  const { on, done } = connected(tiles)
+  const { on, done, path } = connected(tiles)
+  // tahap 2: motor menyusuri jalan sampai tujuan
+  const [ride, setRide] = useState(-1)
+  const [got, setGot] = useState<number[]>([])
+  const arrived = done && ride >= path.length
+  useEffect(() => {
+    if (!done) return
+    snd.good()
+    let i = 0
+    setRide(0)
+    const id = setInterval(() => {
+      i++
+      setRide(i)
+      if (i < path.length) {
+        snd.step('stone')
+        if (HEARTS.has(path[i])) {
+          setGot((g) => [...g, path[i]])
+          snd.pickup()
+        }
+      } else clearInterval(id)
+    }, 380)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [done])
 
   const spin = (i: number) => {
     if (done) return
     setTurns(turns.map((t, j) => (j === i ? t + 1 : t)))
+    setMoves((m) => m + 1)
     sfx('fx_paper_tap', 0.35)
   }
+  const cell = path[Math.min(Math.max(ride, 0), path.length - 1)]
+  const stars = moves <= PAR + 4 ? 3 : moves <= PAR + 14 ? 2 : 1
+  useEffect(() => {
+    if (arrived && stars >= 3) earn('rider')
+  }, [arrived, stars])
 
   return (
-    <Shell ev={ev} solved={done} hold={3600}>
+    <Shell ev={ev} solved={arrived} hold={2200} steps={['sambungkan jalan', 'antar motornya']} step={done ? 1 : 0}>
       <div className="route">
-        <div className="pin pin-start">🏍️ start</div>
+        <div className="pin pin-start">start ▼</div>
         <div className={'grid' + (done ? ' reveal' : '')} style={{ gridTemplateColumns: `repeat(${COLS}, 1fr)` }}>
           {base.map((m, i) => (
             <button
               key={i}
               className={'tile' + (on.has(i) ? ' on' : '') + (done && on.has(i) ? ' lit' : '')}
+              data-answer={`${i % COLS},${Math.floor(i / COLS)}` in SOLUTION || undefined}
               style={{ ['--d' as string]: `${(on.get(i) ?? 0) * 0.09}s` }}
               onClick={() => spin(i)}
               aria-label={`ubin ${i + 1}`}
@@ -116,12 +158,24 @@ export default function Route() {
               <div className="spin" style={{ transform: `rotate(${turns[i] * 90}deg)` }}>
                 <Road m={m} />
               </div>
+              {HEARTS.has(i) && !got.includes(i) && <span className="tile-heart">♥</span>}
             </button>
           ))}
+          {done && cell !== undefined && (
+            <span className="moto" style={{ left: `${((cell % COLS) + 0.5) * (100 / COLS)}%`, top: `${(Math.floor(cell / COLS) + 0.5) * (100 / ROWS)}%` }}>
+              <i />
+            </span>
+          )}
         </div>
-        <div className={'pin pin-end' + (done ? ' arrived' : '')}>{'♥\uFE0E'} kamu</div>
+        <div className={'pin pin-end' + (arrived ? ' arrived' : '')}>{'♥\uFE0E'} kamu</div>
       </div>
-      <p className="react">{done ? `papan di ujung jalan: KM ${ev.digit}` : 'ketuk ubin untuk memutar'}</p>
+      <p className="react">
+        {arrived
+          ? `sampai! ${got.length}/3 hati · ${'★'.repeat(stars)}${'☆'.repeat(3 - stars)} · papan di ujung jalan: KM ${ev.digit}`
+          : done
+            ? 'jalannya nyambung! motornya berangkat…'
+            : `ketuk ubin untuk memutar · putaran: ${moves}`}
+      </p>
     </Shell>
   )
 }

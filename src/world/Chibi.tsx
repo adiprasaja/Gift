@@ -1,0 +1,1110 @@
+import { useFrame } from '@react-three/fiber'
+import { forwardRef, useMemo, useRef } from 'react'
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import type { Build, Look, Rig } from '../content'
+import { useDialog, voice, type Emotion } from '../dialog'
+import { faceTextures, type Expr } from './dollArt'
+import { LITE } from './quality'
+import { cuttable, toon, toonClean, toonSoft } from './toon'
+
+// Boneka bergaya film animasi, dibuat seluruhnya dari kode (desain original):
+// kerangka bersendi (grup, tanpa skinning) + bentuk lathe yang lembut, rambut bergumpal seperti
+// lukisan, dan wajah yang dilukis di kanvas lalu ditempel pada kulit kepala (tidak melayang).
+// Proporsi anak: kepala ±1/4 tinggi badan. Menghadap +z (ke kamera) saat rotation.y = 0.
+// API (`ChibiProps`) tetap sama, jadi semua pemakai tidak perlu diubah.
+
+const blobTex = (() => {
+  let t: THREE.CanvasTexture | null = null
+  return () => {
+    if (t) return t
+    const c = document.createElement('canvas')
+    c.width = c.height = 64
+    const x = c.getContext('2d')!
+    const g = x.createRadialGradient(32, 32, 4, 32, 32, 32)
+    g.addColorStop(0, 'rgba(60,70,40,0.26)')
+    g.addColorStop(1, 'rgba(40,60,30,0)')
+    x.fillStyle = g
+    x.fillRect(0, 0, 64, 64)
+    t = new THREE.CanvasTexture(c)
+    return t
+  }
+})()
+
+export function Blob({ size = 0.75 }: { size?: number }) {
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]} renderOrder={-1}>
+      <planeGeometry args={[size, size]} />
+      <meshBasicMaterial map={blobTex()} transparent depthWrite={false} />
+    </mesh>
+  )
+}
+
+// garis tepi kartun (inverted hull) untuk mesh biasa: sisi belakang sedikit diperbesar, warna gelap
+const inkCache = new Map<string, THREE.MeshBasicMaterial>()
+export function ink(hex = '#3b2a3a') {
+  let m = inkCache.get(hex)
+  if (!m) inkCache.set(hex, (m = cuttable(new THREE.MeshBasicMaterial({ color: hex, side: THREE.BackSide }))))
+  return m
+}
+
+// garis tepi boneka: verteks didorong sepanjang normal (tebal sama di semua bentuk), cokelat tua lembut
+let outlineMat: THREE.MeshBasicMaterial | null = null
+function outline() {
+  if (outlineMat) return outlineMat
+  const m = new THREE.MeshBasicMaterial({ color: '#4a3228', side: THREE.BackSide })
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = vec3( position ) + normalize( normal ) * 0.0085;')
+  }
+  m.customProgramCacheKey = () => 'dollInk'
+  outlineMat = m
+  return m
+}
+
+function shade(hex: string, k: number) {
+  const c = new THREE.Color(hex)
+  const h = { h: 0, s: 0, l: 0 }
+  c.getHSL(h)
+  return '#' + c.setHSL(h.h, h.s, THREE.MathUtils.clamp(h.l * k, 0, 1)).getHexString()
+}
+
+// kain & bagian boneka: warna bersih (tanpa noise sapuan) supaya tidak tampak kotor/berbintik
+function cloth(hex: string) {
+  return toonClean(hex)
+}
+function clothDouble(hex: string) {
+  return toonClean(hex, { side: THREE.DoubleSide })
+}
+function toon2(hex: string) {
+  return toonClean(hex, { side: THREE.DoubleSide })
+}
+
+// ---------------------------------------------------------------------------
+// Bentuk dasar
+
+const V2 = (x: number, y: number) => new THREE.Vector2(Math.max(0, x), y)
+
+// kapsul meruncing di sepanjang -y: pusat bulatan atas di y=0, bulatan bawah di y=-len
+function taper(r0: number, r1: number, len: number, seg = 14) {
+  const pts: THREE.Vector2[] = []
+  const n = 6
+  for (let i = 0; i <= n; i++) {
+    const a = -Math.PI / 2 + (i / n) * (Math.PI / 2)
+    pts.push(V2(Math.cos(a) * r1, -len + Math.sin(a) * r1))
+  }
+  for (let i = 1; i <= n; i++) {
+    const a = (i / n) * (Math.PI / 2)
+    pts.push(V2(Math.cos(a) * r0, Math.sin(a) * r0))
+  }
+  return new THREE.LatheGeometry(pts, seg)
+}
+
+// profil lathe halus dari titik-titik kontrol [jari-jari, tinggi] (bawah -> atas), kedua ujung tertutup
+function lathe(ctrl: [number, number][], seg = 20, closeBottom = true, closeTop = true) {
+  // urutan bawah -> atas supaya normal menghadap keluar
+  if (ctrl[0][1] > ctrl[ctrl.length - 1][1]) {
+    ctrl = [...ctrl].reverse()
+    ;[closeBottom, closeTop] = [closeTop, closeBottom]
+  }
+  const curve = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y)))
+  const pts = curve.getPoints(ctrl.length * 5).map((p) => V2(p.x, p.y))
+  if (closeBottom) pts.unshift(V2(0, ctrl[0][1]))
+  if (closeTop) pts.push(V2(0, ctrl[ctrl.length - 1][1]))
+  return new THREE.LatheGeometry(pts, seg)
+}
+
+// kepala: bola yang dagunya sedikit meruncing, pipi agak penuh, belakang kepala bulat
+function headShape(v: THREE.Vector3) {
+  const r = v.length()
+  const x = v.x / r
+  let y = v.y / r
+  const z = v.z / r
+  let k = 1
+  if (y < 0) k = 1 - 0.17 * y * y // dagu
+  const cheek = 1 + 0.06 * Math.exp(-((y + 0.3) ** 2) / 0.06) * Math.max(0, z)
+  y *= 1.03
+  v.set(x * k * cheek * r, y * r, (z < 0 ? z * 1.04 : z) * k * r)
+}
+// kepala tokoh utama: pipi bulat penuh, dagu kecil yang lembut, dahi sedikit lebih lebar (wajah manis)
+function headSoft(v: THREE.Vector3) {
+  const r = v.length()
+  const x = v.x / r
+  let y = v.y / r
+  const z = v.z / r
+  let k = 1
+  if (y < 0) k = 1 - 0.15 * y * y - 0.06 * y * y * y * y
+  const cheek = 1 + 0.085 * Math.exp(-((y + 0.28) ** 2) / 0.08) * Math.max(0, z * 0.6 + 0.4)
+  y *= y < 0 ? 0.88 : 0.99 // wajah lebih pendek: dagu naik, fitur wajah mengisi wajah
+  v.set(x * k * cheek * r, y * r, (z < 0 ? z * 1.03 : z * 0.97) * k * r)
+}
+function deform(g: THREE.BufferGeometry, fn: (v: THREE.Vector3) => void) {
+  const p = g.attributes.position as THREE.BufferAttribute
+  const v = new THREE.Vector3()
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i)
+    fn(v)
+    p.setXYZ(i, v.x, v.y, v.z)
+  }
+  g.computeVertexNormals()
+  return g
+}
+
+// arah di kepala: theta dari ubun-ubun, az = 0 menghadap depan (+z)
+const dirOn = (az: number, th: number) => new THREE.Vector3(Math.sin(th) * Math.sin(az), Math.cos(th), Math.sin(th) * Math.cos(az))
+
+// gumpalan rambut: tetes air pipih yang "tumbuh" dari kulit kepala lalu menjuntai mengikuti lengkung kepala
+const clumpHi = new THREE.SphereGeometry(1, 18, 16)
+const clumpLo = new THREE.SphereGeometry(1, 11, 9)
+let clumpBase = clumpHi
+function clump(az: number, th: number, len: number, wid: number, thick: number, out = 0.06, twist = 0, wave = 0) {
+  const n = dirOn(az, th).normalize()
+  const down = new THREE.Vector3(0, -1, 0)
+  let t = down.clone().sub(n.clone().multiplyScalar(down.dot(n)))
+  if (t.lengthSq() < 1e-4) t = new THREE.Vector3(Math.sin(az), 0, Math.cos(az))
+  t.normalize()
+  // sedikit melengkung keluar supaya ujungnya tidak masuk ke kepala
+  // y lokal = ke arah pangkal (naik); gumpalan memanjang ke -y lokal = turun menjuntai, sedikit menjauh dari kulit
+  const yAxis = t.clone().multiplyScalar(-1).add(n.clone().multiplyScalar(-out)).normalize()
+  const zAxis = n.clone().sub(yAxis.clone().multiplyScalar(n.dot(yAxis))).normalize()
+  const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis)
+  const g = clumpBase.clone()
+  // ujung meruncing ke bawah (tetes air)
+  deform(g, (v) => {
+    const f = v.y < 0 ? 1 - 0.75 * Math.pow(-v.y, 1.3) : 1
+    v.set(v.x * f, v.y, v.z * f)
+  })
+  g.scale(wid, len / 2, thick)
+  g.translate(0, -len / 2 + wid * 0.25, 0)
+  // ikal bergelombang: ayun ke samping sepanjang helai, makin besar ke ujung
+  if (wave) deform(g, (v) => (v.x += wave * Math.sin(-v.y * 7.5) * Math.min(1, -v.y / len + 0.2)))
+  if (twist) g.rotateY(twist)
+  const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis)
+  g.applyMatrix4(m)
+  g.translate(n.x * 1.0, n.y * 1.0, n.z * 1.0)
+  return g
+}
+
+// ---------------------------------------------------------------------------
+// Desain
+
+// Proporsi boneka ala game "desa nyaman": kepala besar bulat (±42% tinggi), badan mungil empuk,
+// kaki pendek bersepatu bulat, tangan "sarung tangan" yang membulat. Semua angka dalam pecahan H.
+interface Body {
+  head: number // jari-jari kepala
+  chest: number
+  waist: number
+  pelvis: number
+  arm: number
+  leg: number
+  legLen: number // pinggul → mata kaki
+  torso: number // pinggang → bahu
+  hunch: number
+}
+const BODY: Record<Build, Body> = {
+  girl: { head: 0.215, chest: 0.118, waist: 0.112, pelvis: 0.118, arm: 0.04, leg: 0.05, legLen: 0.2, torso: 0.17, hunch: 0 },
+  boy: { head: 0.205, chest: 0.13, waist: 0.124, pelvis: 0.122, arm: 0.043, leg: 0.053, legLen: 0.21, torso: 0.18, hunch: 0 },
+  kid: { head: 0.23, chest: 0.124, waist: 0.13, pelvis: 0.124, arm: 0.042, leg: 0.052, legLen: 0.185, torso: 0.165, hunch: 0 },
+  stout: { head: 0.195, chest: 0.152, waist: 0.168, pelvis: 0.148, arm: 0.048, leg: 0.058, legLen: 0.2, torso: 0.19, hunch: 0 },
+  elder: { head: 0.2, chest: 0.124, waist: 0.128, pelvis: 0.122, arm: 0.041, leg: 0.05, legLen: 0.2, torso: 0.18, hunch: 0.17 },
+}
+
+type Mat = 'skirt' | 'frill' | 'hairL' | 'gem' | 'pearl' | 'bodice' | 'skin' | 'hair' | 'hairD' | 'top' | 'bottom' | 'shoes' | 'accent' | 'white' | 'apron' | 'hat' | 'hatBand' | 'beard'
+interface Part {
+  g: THREE.BufferGeometry
+  m: Mat
+  ink?: boolean
+}
+type Joint = 'hips' | 'skirt' | 'torso' | 'head' | 'hairBack' | 'shL' | 'shR' | 'elL' | 'elR' | 'thL' | 'thR' | 'knL' | 'knR'
+interface Plan {
+  H: number
+  rH: number
+  hipY: number
+  parts: Record<Joint, Part[]>
+  pos: Record<Joint, [number, number, number]>
+  parent: Record<Joint, Joint | 'root'>
+  hand: [number, number, number] // letak tangan kanan di grup elR
+  faceGeo: THREE.BufferGeometry
+}
+
+function defaultRig(look: Look): Rig {
+  return look.dress ? { build: 'girl', height: 1.34, lashes: true } : { build: 'boy', height: 1.4 }
+}
+
+const planCache = new Map<string, Plan>()
+function plan(look: Look, rig: Rig): Plan {
+  const key = JSON.stringify([look.hairStyle, look.dress, look.acc, rig])
+  const hit = planCache.get(key)
+  if (hit) return hit
+  const H = rig.height ?? 1.32
+  const B = BODY[rig.build ?? (look.dress ? 'girl' : 'boy')]
+  const acc = look.acc ?? []
+  const princess = !!rig.princess
+  // warga: geometri lebih ringan (tokoh utama tetap halus karena sering dilihat dari dekat)
+  const hero = !!rig.hero
+  clumpBase = hero ? clumpHi : clumpLo
+  const HS = hero ? [48, 36] : [32, 24]
+  const rH = B.head * H // jari-jari kepala
+  const ankle = 0.045 * H
+  const legLen = B.legLen * H
+  const hipY = ankle + legLen + 0.02 * H
+  const T = B.torso * H // pinggang → bahu
+  const neckLen = 0.012 * H
+  const rC = B.chest * H
+  const rW = B.waist * H
+  const rP = B.pelvis * H
+  const rA = B.arm * H * (princess ? 1.06 : 1)
+  const rL = B.leg * H
+  const tl = legLen * 0.5
+  const sl = legLen * 0.5
+  const ua = 0.095 * H
+  const fa = 0.075 * H
+  const W0 = 0.03 * H // pinggang di atas sendi pinggul
+  const P: Record<Joint, Part[]> = { hips: [], skirt: [], torso: [], head: [], hairBack: [], shL: [], shR: [], elL: [], elR: [], thL: [], thR: [], knL: [], knR: [] }
+  const flat = (g: THREE.BufferGeometry, k = 0.8) => g.scale(1, 1, k)
+
+  // --- panggul / celana: mangkuk bulat
+  const pants = lathe([[rP * 0.55, -0.07 * H], [rP * 0.95, -0.045 * H], [rP, 0], [rW * 1.0, W0 + 0.01 * H], [rW * 0.97, W0 + 0.03 * H]], 24)
+  P.hips.push({ g: flat(pants, 0.86), m: look.dress ? 'skin' : 'bottom', ink: !look.dress })
+  if (look.dress && princess) {
+    // gaun putri: lonceng sampai mata kaki, berlipat lembut, dua lapis tule di bawah
+    const floor = hipY - ankle * 0.7
+    const gown = lathe([[rW * 1.02, W0 + 0.03 * H], [rW * 1.14, W0], [rP * 1.35, -0.04 * H], [rP * 1.75, -floor * 0.55], [rP * 2.05, -floor + 0.03 * H], [rP * 2.1, -floor]], 56, false, false)
+    deform(gown, (v) => {
+      const t = THREE.MathUtils.clamp(-v.y / floor, 0, 1)
+      const a = Math.atan2(v.x, v.z)
+      const k = 1 + 0.06 * Math.sin(a * 10) * t * t
+      v.x *= k
+      v.z *= k
+    })
+    P.skirt.push({ g: flat(gown, 0.92), m: 'skirt', ink: true })
+    for (const [r0, r1, drop] of [[2.0, 2.32, 0.0], [1.9, 2.18, 0.03]] as const) {
+      const tulle = lathe([[rP * r0, -floor + 0.06 * H + drop * H], [rP * r1, -floor + 0.015 * H + drop * H], [rP * (r1 + 0.06), -floor - 0.008 * H + drop * H]], 72, false, false)
+      deform(tulle, (v) => {
+        const a = Math.atan2(v.x, v.z)
+        const k = 1 + 0.018 * Math.sin(a * 24)
+        v.x *= k
+        v.z *= k
+      })
+      P.skirt.push({ g: flat(tulle, 0.92), m: 'frill', ink: drop === 0 })
+    }
+    // lapisan atas terbuka di depan, tepi lembut
+    const over = lathe([[rW * 1.08, W0 + 0.02 * H], [rP * 1.45, -0.03 * H], [rP * 1.8, -0.12 * H], [rP * 1.98, -0.2 * H]], 44, false, false)
+    const pos = over.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < pos.count; i++) {
+      const a = Math.atan2(pos.getX(i), pos.getZ(i))
+      const r = Math.hypot(pos.getX(i), pos.getZ(i))
+      const gap = 0.25 + 0.6 * THREE.MathUtils.clamp(-pos.getY(i) / (0.2 * H), 0, 1)
+      const na = Math.sign(a || 1) * (gap + (Math.abs(a) / Math.PI) * (Math.PI - gap))
+      const k = 1.03 + 0.04 * Math.sin(na * 9)
+      pos.setXYZ(i, Math.sin(na) * r * k, pos.getY(i), Math.cos(na) * r * k)
+    }
+    over.computeVertexNormals()
+    P.skirt.push({ g: flat(over, 0.92), m: 'bodice', ink: true })
+    // pita pinggang + simpul besar di belakang
+    const sash = new THREE.TorusGeometry(rW * 1.1, rW * 0.12, 8, 36)
+    sash.rotateX(Math.PI / 2)
+    sash.scale(1, 1, 0.88)
+    sash.translate(0, W0 + 0.015 * H, 0)
+    P.hips.push({ g: sash, m: 'accent', ink: true })
+    for (const sd of [-1, 1]) {
+      const loop = new THREE.SphereGeometry(1, 14, 10)
+      loop.scale(rW * 0.48, rW * 0.3, rW * 0.15)
+      loop.rotateZ(sd * 0.35)
+      loop.translate(sd * rW * 0.4, W0 + 0.02 * H, -rW * 1.0)
+      P.hips.push({ g: loop, m: 'accent', ink: true })
+      const tail = taper(rW * 0.12, rW * 0.09, 0.09 * H, 6)
+      tail.scale(1.5, 1, 0.45)
+      tail.rotateZ(sd * 0.18)
+      tail.translate(sd * rW * 0.12, W0, -rW * 1.02)
+      P.hips.push({ g: tail, m: 'accent' })
+    }
+  } else if (look.dress) {
+    const len = 0.16 * H
+    const skirt = lathe([[rW * 1.02, W0 + 0.02 * H], [rW * 1.14, W0 - 0.01 * H], [rP * 1.35, -0.05 * H], [rP * 1.6, -len + 0.025 * H], [rP * 1.64, -len]], 28, false, false)
+    deform(skirt, (v) => {
+      const a = Math.atan2(v.x, v.z)
+      const t = THREE.MathUtils.clamp(-v.y / len, 0, 1)
+      const k = 1 + 0.035 * Math.sin(a * 9) * t
+      v.x *= k
+      v.z *= k
+    })
+    P.skirt.push({ g: flat(skirt, 0.9), m: 'skirt', ink: true })
+  }
+  // --- badan: telur empuk (perut sedikit lebih lebar), titik putar di pinggang
+  const belly = rig.build === 'stout' ? 1.08 : 1.02
+  const shirt = lathe([[rW * 1.0, -0.03 * H], [rW * belly * 1.04, 0.025 * H], [rC * belly, T * 0.45], [rC, T * 0.72], [rC * 0.86, T * 0.9], [rC * 0.52, T], [rH * 0.3, T + 0.006 * H]], 26, true, true)
+  P.torso.push({ g: flat(shirt, 0.84), m: 'top', ink: true })
+  // kerah bulat + kancing kecil di depan (bukan putri)
+  if (!princess && rig.build !== 'stout') {
+    const collar = new THREE.TorusGeometry(rC * 0.5, rC * 0.075, 6, 24)
+    collar.rotateX(Math.PI / 2 + 0.25)
+    collar.scale(1, 1, 0.85)
+    collar.translate(0, T - 0.004 * H, 0.008 * H)
+    P.torso.push({ g: collar, m: look.dress ? 'white' : 'accent', ink: true })
+    for (let i = 0; i < 2; i++) {
+      const btn = new THREE.SphereGeometry(rC * 0.06, 8, 6)
+      btn.scale(1, 1, 0.5)
+      btn.translate(0, T * (0.62 - i * 0.22), rC * 0.84 * (i ? 1.02 : 1))
+      P.torso.push({ g: btn, m: 'accent' })
+    }
+  }
+  if (princess) {
+    // korset dengan garis leher hati
+    const bod = lathe([[rW * 1.06, -0.03 * H], [rW * 1.08, 0.025 * H], [rC * 1.04, T * 0.5], [rC * 1.04, T * 0.74]], 30, true, false)
+    deform(bod, (v) => {
+      if (v.y > T * 0.62) {
+        const a = Math.atan2(v.x, v.z)
+        const front = Math.max(0, Math.cos(a))
+        const heart = Math.abs(Math.sin(a * 2.2))
+        v.y -= front * (0.025 * H * (1 - heart) + 0.004 * H)
+      }
+    })
+    P.torso.push({ g: flat(bod, 0.86), m: 'bodice', ink: true })
+  }
+  // leher pendek
+  const neck = taper(rH * 0.26, rH * 0.28, neckLen + 0.02 * H, 12)
+  neck.translate(0, T + neckLen + 0.008 * H, 0)
+  P.torso.push({ g: neck, m: 'skin' })
+  // --- kepala
+  const hs = princess ? headSoft : headShape
+  const head = deform(new THREE.SphereGeometry(1, HS[0], HS[1]), hs)
+  head.scale(rH, rH, rH)
+  head.translate(0, rH * 0.95, 0)
+  P.head.push({ g: head, m: 'skin', ink: true })
+  for (const sd of [-1, 1]) {
+    const ear = new THREE.SphereGeometry(1, 10, 8)
+    ear.scale(rH * 0.16, rH * 0.24, rH * 0.12)
+    ear.translate(sd * rH * 0.97, rH * 0.9, -rH * 0.02)
+    P.head.push({ g: ear, m: 'skin' })
+  }
+  // topeng wajah: irisan bola di depan kepala, bentuknya sama dengan kepala
+  const faceGeo = deform(new THREE.SphereGeometry(1.004, HS[0], HS[1], Math.PI / 2 - 0.95, 1.9, 0.95, 1.3), hs)
+  faceGeo.scale(rH, rH, rH)
+  faceGeo.translate(0, rH * 0.95, 0)
+  // --- rambut (koordinat satuan kepala, lalu diskala)
+  const hair: Part[] = []
+  const back: Part[] = []
+  const toHead = (g: THREE.BufferGeometry, s = 1) => {
+    g.scale(rH * s, rH * s, rH * s)
+    g.translate(0, rH * 0.95, 0)
+    return g
+  }
+  const style = look.hairStyle
+  if (style !== 'chef' && style !== 'hijab') {
+    // tudung dasar: ubun-ubun sampai dahi, dan bagian belakang sampai tengkuk
+    const capTop = deform(new THREE.SphereGeometry(1.06, 40, 18, 0, Math.PI * 2, 0, style === 'cap' ? 1.3 : 1.15), hs)
+    hair.push({ g: toHead(capTop), m: 'hair', ink: true })
+    const capBack = deform(new THREE.SphereGeometry(1.05, 32, 14, Math.PI - 0.12, Math.PI + 0.24, 1.05, style === 'short' || style === 'cap' ? 0.95 : 1.25), hs)
+    hair.push({ g: toHead(capBack), m: 'hair', ink: true })
+  }
+  if (style === 'long') {
+    // poni lembut menyamping
+    const bangs: [number, number, number][] = [
+      [-0.62, 0.55, 0.34],
+      [-0.32, 0.6, 0.38],
+      [-0.02, 0.58, 0.36],
+      [0.28, 0.52, 0.33],
+      [0.58, 0.47, 0.3],
+    ]
+    for (const [az, len, wid] of bangs) hair.push({ g: toHead(clump(az, 0.62, len, wid, 0.12, 0.12, -az * 0.3)), m: 'hair', ink: true })
+    // rambut samping jatuh melewati pipi
+    for (const sd of [-1, 1]) hair.push({ g: toHead(clump(sd * 1.3, 1.05, 0.95, 0.26, 0.14, -0.05)), m: 'hair', ink: true })
+    // rambut belakang panjang (bergoyang)
+    for (let i = 0; i < 7; i++) {
+      const az = Math.PI + (i - 3) * 0.24
+      back.push({ g: toHead(clump(az, 1.2, 1.9 + (i % 2) * 0.2, 0.36, 0.2, 0.0)), m: i % 2 ? 'hairD' : 'hair', ink: true })
+    }
+  } else if (style === 'princess') {
+    // poni menyamping lembut dari belahan kiri: dahi tetap terlihat, ujung poni membulat
+    const bangs: [number, number, number, number][] = [
+      [-0.85, 0.72, 0.3, 0.15],
+      [-0.58, 0.6, 0.32, 0.35],
+      [-0.3, 0.5, 0.34, 0.5],
+      [-0.02, 0.42, 0.34, 0.55],
+      [0.26, 0.46, 0.33, 0.5],
+      [0.54, 0.56, 0.31, 0.4],
+      [0.82, 0.68, 0.29, 0.25],
+    ]
+    for (const [az, len, wid, tw] of bangs) hair.push({ g: toHead(clump(az, 0.86, len, wid, 0.095, 0.05, tw)), m: 'hair', ink: true })
+    // helai pembingkai wajah, bergelombang sampai bahu
+    for (const sd of [-1, 1]) {
+      hair.push({ g: toHead(clump(sd * 1.25, 1.0, 1.25, 0.22, 0.12, -0.3, 0, sd * 0.03)), m: 'hair', ink: true })
+      hair.push({ g: toHead(clump(sd * 1.6, 1.05, 1.45, 0.26, 0.14, -0.3, 0, -sd * 0.03)), m: 'hairD', ink: true })
+    }
+    // kilau rambut melingkar (ciri rambut halus berkilau)
+    const sheen = new THREE.TorusGeometry(Math.sin(0.62) * 1.075, 0.035, 6, 40, 2.3)
+    sheen.rotateZ(Math.PI / 2 - 1.15)
+    sheen.rotateX(Math.PI / 2)
+    sheen.translate(0, Math.cos(0.62) * 1.075, 0)
+    sheen.scale(1.03, 1, 1)
+    hair.push({ g: toHead(sheen), m: 'hairL' })
+    // rambut belakang panjang & tebal, ikal di ujung (bergoyang)
+    for (let i = 0; i < 9; i++) {
+      const az = Math.PI + (i - 4) * 0.19
+      back.push({ g: toHead(clump(az, 1.12, 2.3 + (i % 3) * 0.18, 0.4, 0.22, -0.12, 0, (i % 2 ? 1 : -1) * 0.04)), m: i % 2 ? 'hairD' : 'hair', ink: true })
+    }
+  } else if (style === 'short') {
+    // acak-acakan: poni pendek & jumput ke segala arah
+    const front: [number, number][] = [
+      [-0.55, 0.36],
+      [-0.25, 0.42],
+      [0.08, 0.4],
+      [0.38, 0.38],
+      [0.68, 0.32],
+    ]
+    for (const [az, len] of front) hair.push({ g: toHead(clump(az, 0.66, len, 0.3, 0.14, 0.2, az)), m: 'hair', ink: true })
+    for (let i = 0; i < 9; i++) {
+      const az = (i / 9) * Math.PI * 2 + 0.35
+      if (Math.cos(az) > 0.1) continue // jangan menutupi wajah
+      hair.push({ g: toHead(clump(az, 0.75 + (i % 3) * 0.18, 0.5, 0.32, 0.17, 0.35)), m: i % 3 ? 'hair' : 'hairD', ink: true })
+    }
+    for (const sd of [-1, 1]) hair.push({ g: toHead(clump(sd * 1.35, 1.05, 0.45, 0.22, 0.12, 0.1)), m: 'hair' })
+  } else if (style === 'bun') {
+    for (const [az, len] of [[-0.45, 0.4], [0.45, 0.4]] as [number, number][]) hair.push({ g: toHead(clump(az, 0.62, len, 0.5, 0.12, 0.25, az * 0.8)), m: 'hair', ink: true })
+    const bun = new THREE.SphereGeometry(0.36, 16, 12)
+    bun.translate(0, 0, 0)
+    const at = dirOn(Math.PI, 0.55).multiplyScalar(1.12)
+    bun.translate(at.x, at.y, at.z)
+    hair.push({ g: toHead(bun), m: 'hair', ink: true })
+    for (const sd of [-1, 1]) hair.push({ g: toHead(clump(sd * 1.3, 1.02, 0.5, 0.22, 0.12, 0.1)), m: 'hairD' })
+  } else if (style === 'cap') {
+    // uban di samping + topi caping/petani
+    for (const sd of [-1, 1]) hair.push({ g: toHead(clump(sd * 1.4, 1.2, 0.42, 0.3, 0.16, 0.2)), m: 'hair' })
+  } else if (style === 'hijab') {
+    const cover = deform(new THREE.SphereGeometry(1.1, 32, 20, Math.PI / 2 + 0.85, Math.PI * 2 - 1.7, 0, Math.PI * 0.78), headShape)
+    hair.push({ g: toHead(cover), m: 'hair', ink: true })
+    const drape = lathe([[rH * 0.5, 0], [rH * 1.0, -rH * 0.3], [rH * 1.45, -rH * 0.75]], 24, false, false)
+    drape.translate(0, rH * 0.1, 0)
+    hair.push({ g: drape, m: 'hair', ink: true })
+  }
+  P.head.push(...hair)
+  P.hairBack.push(...back)
+  // topi koki
+  if (style === 'chef') {
+    const nape = deform(new THREE.SphereGeometry(1.04, 24, 10, Math.PI - 0.3, Math.PI + 0.6, 1.0, 0.95), headShape)
+    P.head.push({ g: toHead(nape), m: 'hair', ink: true })
+    const capTop = deform(new THREE.SphereGeometry(1.05, 28, 12, 0, Math.PI * 2, 0, 1.1), headShape)
+    P.head.push({ g: toHead(capTop), m: 'hair' })
+    const band = new THREE.CylinderGeometry(1.02, 1.04, 0.42, 28, 1, true)
+    band.translate(0, 0.8, 0)
+    P.head.push({ g: toHead(band), m: 'white', ink: true })
+    for (const [x, y, z, r] of [[0, 1.33, 0, 0.62], [-0.48, 1.18, 0.1, 0.5], [0.48, 1.18, 0.1, 0.5], [0, 1.18, -0.45, 0.5], [0, 1.16, 0.42, 0.48]]) {
+      const puff = new THREE.SphereGeometry(r, 16, 12)
+      puff.translate(x, y, z)
+      P.head.push({ g: toHead(puff), m: 'white', ink: true })
+    }
+  }
+  // topi petani (Kakek Laut)
+  if (style === 'cap') {
+    const brim = lathe([[1.78, 0.2], [1.75, 0.22], [1.55, 0.3], [0.95, 0.42]], 30, false, false)
+    P.head.push({ g: toHead(brim), m: 'hat', ink: true })
+    const crown = lathe([[1.0, 0.4], [0.98, 0.7], [0.8, 0.95], [0.4, 1.02]], 26, false, true)
+    P.head.push({ g: toHead(crown), m: 'hat', ink: true })
+    const bandG = new THREE.CylinderGeometry(1.0, 1.0, 0.12, 26, 1, true)
+    bandG.translate(0, 0.5, 0)
+    P.head.push({ g: toHead(bandG, 1.005), m: 'hatBand' })
+  }
+  // jenggot putih lebat
+  if (rig.beard === 'full') {
+    const beard = deform(new THREE.SphereGeometry(0.5, 18, 14), (v) => {
+      const w = 1 + 0.08 * Math.sin(v.x * 18) * Math.cos(v.y * 14)
+      v.multiplyScalar(w)
+    })
+    beard.scale(1.15, 0.9, 0.6)
+    beard.translate(0, -0.55, 0.62)
+    P.head.push({ g: toHead(beard), m: 'beard', ink: true })
+  }
+  // pita kecil dengan simpul & dua ekor
+  if (acc.includes('ribbon')) {
+    const at = dirOn(Math.PI, 0.72).multiplyScalar(1.12)
+    for (const sd of [-1, 1]) {
+      const loop = new THREE.SphereGeometry(1, 12, 10)
+      loop.scale(0.24, 0.15, 0.08)
+      loop.rotateZ(sd * 0.35)
+      loop.translate(sd * 0.2, 0.02, 0)
+      loop.rotateX(-0.5)
+      loop.translate(at.x, at.y, at.z)
+      P.head.push({ g: toHead(loop), m: 'accent', ink: true })
+      const tail = taper(0.05, 0.035, 0.3, 6)
+      tail.scale(1.2, 1, 0.5)
+      tail.rotateZ(sd * 0.3)
+      tail.translate(sd * 0.06, -0.02, -0.05)
+      tail.rotateX(-0.5)
+      tail.translate(at.x, at.y, at.z)
+      P.head.push({ g: toHead(tail), m: 'accent' })
+    }
+    const knot = new THREE.SphereGeometry(0.075, 10, 8)
+    knot.translate(at.x, at.y, at.z + 0.0)
+    P.head.push({ g: toHead(knot), m: 'accent' })
+  }
+  // tiara emas: pita melengkung di atas poni, lima puncak berujung mutiara, permata merah muda di tengah
+  if (acc.includes('tiara')) {
+    const th0 = 0.5
+    const band = new THREE.TorusGeometry(Math.sin(th0) * 1.07, 0.05, 8, 36, 1.9)
+    band.rotateZ(Math.PI / 2 - 0.95)
+    band.rotateX(Math.PI / 2)
+    band.translate(0, Math.cos(th0) * 1.07, 0)
+    P.head.push({ g: toHead(band), m: 'accent', ink: true })
+    for (let i = -2; i <= 2; i++) {
+      const az = i * 0.4
+      const n = dirOn(az, th0).multiplyScalar(1.07)
+      const hgt = i === 0 ? 0.36 : Math.abs(i) === 1 ? 0.25 : 0.17
+      const spike = new THREE.ConeGeometry(0.075, hgt, 10)
+      spike.translate(0, hgt / 2, 0)
+      // condong sedikit keluar mengikuti kepala
+      spike.rotateX(0.35)
+      spike.rotateY(az)
+      spike.translate(n.x, n.y, n.z)
+      P.head.push({ g: toHead(spike), m: 'accent', ink: true })
+      const tip = new THREE.SphereGeometry(i === 0 ? 0.075 : 0.055, 12, 10)
+      const up = new THREE.Vector3(0, hgt + 0.02, 0).applyEuler(new THREE.Euler(0.35, az, 0, 'YXZ'))
+      tip.translate(n.x + up.x, n.y + up.y, n.z + up.z)
+      P.head.push({ g: toHead(tip), m: 'pearl' })
+    }
+    const gem = new THREE.OctahedronGeometry(0.1, 1)
+    gem.scale(0.9, 1.2, 0.6)
+    const gn = dirOn(0, th0 + 0.02).multiplyScalar(1.13)
+    gem.translate(gn.x, gn.y + 0.05, gn.z)
+    P.head.push({ g: toHead(gem), m: 'gem' })
+  }
+  if (acc.includes('necklace')) {
+    const ring = new THREE.TorusGeometry(rC * 0.5, rC * 0.035, 6, 28)
+    ring.rotateX(Math.PI / 2 + 0.3)
+    ring.translate(0, T - 0.002 * H, 0.004 * H)
+    P.torso.push({ g: ring, m: 'pearl' })
+    const pend = new THREE.SphereGeometry(rC * 0.09, 12, 10)
+    pend.scale(1, 1.2, 0.7)
+    pend.translate(0, T - rC * 0.2, rC * 0.62)
+    P.torso.push({ g: pend, m: 'gem' })
+  }
+  // --- lengan (titik putar di bahu): tebal & lembut, tangan "sarung tangan" bulat
+  const sx = rC * 0.86 + rA * 0.35
+  const longSleeve = rig.build === 'elder' || look.hairStyle === 'chef'
+  for (const [sh, el] of [['shL', 'elL'], ['shR', 'elR']] as const) {
+    const upper = taper(rA, rA * 0.92, ua, 14)
+    P[sh].push({ g: upper, m: longSleeve ? 'top' : 'skin', ink: true })
+    if (princess) {
+      const puff = deform(new THREE.SphereGeometry(rA * 1.85, 22, 16), (v) => {
+        const a = Math.atan2(v.x, v.z)
+        v.x *= 1 + 0.07 * Math.sin(a * 8)
+        v.z *= 1 + 0.07 * Math.sin(a * 8)
+      })
+      puff.scale(1, 0.85, 1)
+      puff.translate(0, -ua * 0.12, 0)
+      P[sh].push({ g: puff, m: 'frill', ink: true })
+      const cuff = new THREE.TorusGeometry(rA * 1.12, rA * 0.2, 6, 18)
+      cuff.rotateX(Math.PI / 2)
+      cuff.translate(0, -ua * 0.42, 0)
+      P[sh].push({ g: cuff, m: 'accent' })
+    } else if (!longSleeve) {
+      // lengan baju pendek menggembung sedikit
+      const sleeve = lathe([[rA * 1.25, 0.012 * H], [rA * 1.45, -ua * 0.1], [rA * 1.42, -ua * 0.38], [rA * 1.3, -ua * 0.46]], 14, true, false)
+      P[sh].push({ g: sleeve, m: 'top', ink: true })
+    } else {
+      const cuff = new THREE.TorusGeometry(rA * 0.98, rA * 0.18, 6, 16)
+      cuff.rotateX(Math.PI / 2)
+      cuff.translate(0, -fa * 0.85, 0)
+      P[el].push({ g: cuff, m: 'top' })
+    }
+    const fore = taper(rA * 0.92, rA * 0.82, fa, 14)
+    P[el].push({ g: fore, m: longSleeve ? 'top' : 'skin', ink: true })
+    // tangan bulat seperti sarung tangan + jempol
+    const hand = new THREE.SphereGeometry(rA * 1.28, 16, 12)
+    hand.scale(0.95, 1.08, 0.8)
+    hand.translate(0, -fa - rA * 0.95, 0)
+    P[el].push({ g: hand, m: 'skin', ink: true })
+    const thumb = new THREE.SphereGeometry(rA * 0.52, 10, 8)
+    thumb.scale(1, 1.3, 1)
+    thumb.translate(0, -fa - rA * 0.55, rA * 0.85)
+    P[el].push({ g: thumb, m: 'skin', ink: true })
+  }
+  // --- kaki pendek (titik putar di pangkal paha) + sepatu bulat besar bersol
+  const legBottom: Mat = look.dress || rig.shorts ? 'skin' : 'bottom'
+  for (const [th, kn] of [['thL', 'knL'], ['thR', 'knR']] as const) {
+    const thigh = taper(rL, rL * 0.92, tl, 14)
+    P[th].push({ g: thigh, m: look.dress ? 'skin' : 'bottom', ink: true })
+    if (rig.shorts) {
+      const hem = taper(rL * 1.18, rL * 1.12, tl * 0.6, 12)
+      P[th].push({ g: hem, m: 'bottom', ink: true })
+    }
+    const shin = taper(rL * 0.92, rL * 0.82, sl, 14)
+    P[kn].push({ g: shin, m: rig.shorts ? 'skin' : legBottom, ink: true })
+    const shoe = new THREE.SphereGeometry(1, 20, 14)
+    deform(shoe, (v) => {
+      if (v.y < -0.2) v.y = -0.2 - (v.y + 0.2) * 0.25 // alas datar
+    })
+    shoe.scale(rL * 1.3, ankle * 1.15, rL * 1.9)
+    shoe.translate(0, -sl - ankle * 0.15, rL * 0.55)
+    P[kn].push({ g: shoe, m: 'shoes', ink: true })
+    const sole = new THREE.CylinderGeometry(1, 1, 1, 20)
+    sole.scale(rL * 1.28, ankle * 0.32, rL * 1.86)
+    sole.translate(0, -sl - ankle * 0.32, rL * 0.55)
+    P[kn].push({ g: sole, m: 'white' })
+  }
+  // --- aksesori badan
+  if (acc.includes('apron')) {
+    const top = W0 + T * 0.72
+    const bot = look.dress ? -0.15 * H : -0.07 * H
+    const rb = look.dress ? rP * 1.6 : rP * 1.12
+    const apron = new THREE.CylinderGeometry(rW * 1.1 * belly, rb, top - bot, 22, 1, true, -0.85, 1.7)
+    apron.scale(1, 1, 0.9)
+    apron.translate(0, (top + bot) / 2, 0)
+    P.hips.push({ g: apron, m: 'apron', ink: true })
+  }
+  if (acc.includes('scarf')) {
+    const ring = new THREE.TorusGeometry(rC * 0.6, rC * 0.18, 8, 22)
+    ring.rotateX(Math.PI / 2)
+    ring.scale(1, 1, 0.85)
+    ring.translate(0, T + 0.004 * H, 0)
+    P.torso.push({ g: ring, m: 'accent', ink: true })
+    const end = taper(rC * 0.17, rC * 0.14, 0.07 * H, 6)
+    end.scale(1.3, 1, 0.5)
+    end.rotateZ(0.2)
+    end.translate(rC * 0.3, T - 0.01 * H, rC * 0.78)
+    P.torso.push({ g: end, m: 'accent', ink: true })
+  }
+  if (acc.includes('bag')) {
+    const strap = new THREE.TorusGeometry(rC * 1.05, rA * 0.18, 6, 28)
+    strap.scale(1, 1.15, 0.86)
+    strap.rotateZ(0.75)
+    strap.translate(0, T * 0.5, 0)
+    P.torso.push({ g: strap, m: 'accent' })
+    const bag = new THREE.BoxGeometry(rC * 0.5, rC * 0.75, rC * 0.95)
+    bag.translate(-rP * 1.18, -0.01 * H, 0.015 * H)
+    P.hips.push({ g: bag, m: 'accent', ink: true })
+  }
+  const plan: Plan = {
+    H,
+    rH,
+    hipY,
+    parts: P,
+    pos: {
+      hips: [0, hipY, 0],
+      skirt: [0, 0, 0],
+      torso: [0, W0, 0],
+      head: [0, T + neckLen, 0],
+      hairBack: [0, 0, 0],
+      shL: [sx, T - 0.035 * H, 0],
+      shR: [-sx, T - 0.035 * H, 0],
+      elL: [0, -ua, 0],
+      elR: [0, -ua, 0],
+      thL: [rP * 0.48, -0.035 * H, 0],
+      thR: [-rP * 0.48, -0.035 * H, 0],
+      knL: [0, -tl, 0],
+      knR: [0, -tl, 0],
+    },
+    parent: { hips: 'root', skirt: 'hips', torso: 'hips', head: 'torso', hairBack: 'head', shL: 'torso', shR: 'torso', elL: 'shL', elR: 'shR', thL: 'hips', thR: 'hips', knL: 'thL', knR: 'thR' },
+    hand: [0, -fa - rA * 1.35, rA * 0.3],
+    faceGeo,
+  }
+  planCache.set(key, plan)
+  return plan
+}
+
+// Gabungkan bagian satu sendi per material (sedikit draw call) + satu garis tepi
+const mergedCache = new Map<string, { m: Mat; g: THREE.BufferGeometry }[] & { ink?: THREE.BufferGeometry }>()
+function merged(key: string, parts: Part[]) {
+  let hit = mergedCache.get(key)
+  if (hit) return hit
+  const by = new Map<Mat, THREE.BufferGeometry[]>()
+  const inks: THREE.BufferGeometry[] = []
+  const norm = (g: THREE.BufferGeometry) => {
+    const n = g.index ? g : g
+    for (const a of Object.keys(n.attributes)) if (a !== 'position' && a !== 'normal' && a !== 'uv') n.deleteAttribute(a)
+    if (!n.attributes.uv) n.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((n.attributes.position.count as number) * 2), 2))
+    return n.index ? n.toNonIndexed() : n
+  }
+  for (const p of parts) {
+    const g = norm(p.g)
+    if (!g.attributes.normal) g.computeVertexNormals()
+    if (!by.has(p.m)) by.set(p.m, [])
+    by.get(p.m)!.push(g)
+    if (p.ink) inks.push(g)
+  }
+  hit = [...by.entries()].map(([m, gs]) => ({ m, g: mergeGeometries(gs)! })) as { m: Mat; g: THREE.BufferGeometry }[] & { ink?: THREE.BufferGeometry }
+  if (inks.length) hit.ink = mergeGeometries(inks)!
+  for (const e of hit) e.g.computeBoundingSphere()
+  hit.ink?.computeBoundingSphere()
+  mergedCache.set(key, hit)
+  return hit
+}
+
+// ---------------------------------------------------------------------------
+
+export interface ChibiProps {
+  look: Look
+  speed?: () => number // 0..1, seberapa cepat sedang berjalan
+  wave?: boolean
+  position?: [number, number, number]
+  rotation?: number
+  scale?: number
+  hold?: React.ReactNode // sesuatu yang dipegang tangan kanan (buket bunga)
+  sit?: boolean | (() => boolean) // duduk, misalnya di sofa
+  who?: string // id pembicara di dialog (kepala mengangguk saat dia bicara)
+  attend?: () => [number, number] | null // titik dunia yang ditatap (kepala menoleh)
+  /** kegiatan saat diam (warga): menguleni, menyiram, memancing, bermain, menunggu */
+  act?: Act
+}
+export type Act = 'knead' | 'water' | 'fish' | 'play' | 'wait'
+type Idle = 'none' | 'shift' | 'stretch' | 'behind' | 'tiptoe' | 'scratch' | 'clap'
+const IDLES: Idle[] = ['shift', 'shift', 'stretch', 'behind', 'tiptoe', 'scratch']
+
+const SEAT_HIP = 0.4 // tinggi pinggul saat duduk (kursi/sofa dikalibrasi ke sini)
+const tmpV = new THREE.Vector3()
+const tmpQ = new THREE.Quaternion()
+const tmpE = new THREE.Euler()
+const JOINTS: Joint[] = ['hips', 'skirt', 'torso', 'head', 'hairBack', 'shL', 'shR', 'elL', 'elR', 'thL', 'thR', 'knL', 'knR']
+
+export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, speed, wave = false, position, rotation = 0, scale = 1, hold, sit, who, attend, act }, ref) {
+  const rig = look.rig ?? defaultRig(look)
+  const pl = useMemo(() => plan(look, rig), [look, rig])
+  // bangun hierarki sendi (geometri & material dipakai bersama antar-instance)
+  const built = useMemo(() => {
+    const mats: Record<Mat, THREE.Material> = {
+      skin: toonSoft(look.skin, rig.princess ? 0.18 : 0.08),
+      frill: clothDouble(look.top),
+      bodice: clothDouble(look.bottom),
+      hairL: toonClean(shade(look.hair, 1.9)),
+      gem: toon('#ff7aa2', { emissive: '#ff4f86' }),
+      pearl: toonClean('#fff8f0'),
+      hair: toonClean(look.hair),
+      hairD: toonClean(shade(look.hair, 0.82)),
+      top: cloth(look.top),
+      bottom: cloth(look.bottom),
+      skirt: clothDouble(look.bottom),
+      shoes: toonClean(look.shoes),
+      accent: toon2(look.accent ?? '#f3eee4'),
+      white: toonClean('#fbf7f0'),
+      apron: toon2(look.accent ?? '#f6efe0'),
+      hat: toon2('#d9b779'),
+      hatBand: toonClean('#a8553f'),
+      beard: toonClean('#f4efe6'),
+    }
+    const lines = !LITE
+    const J = {} as Record<Joint, THREE.Group>
+    const root = new THREE.Group()
+    for (const j of JOINTS) {
+      const g = new THREE.Group()
+      g.name = j
+      g.position.set(...pl.pos[j])
+      J[j] = g
+    }
+    for (const j of JOINTS) (pl.parent[j] === 'root' ? root : J[pl.parent[j] as Joint]).add(J[j])
+    const key = JSON.stringify([look.hairStyle, look.dress, look.acc, rig])
+    for (const j of JOINTS) {
+      if (!pl.parts[j].length) continue
+      const mg = merged(key + j, pl.parts[j])
+      for (const { m, g } of mg) {
+        const mesh = new THREE.Mesh(g, mats[m])
+        mesh.castShadow = true
+        J[j].add(mesh)
+      }
+      if (lines && mg.ink) {
+        const o = new THREE.Mesh(mg.ink, outline())
+        o.raycast = () => {}
+        J[j].add(o)
+      }
+    }
+    // wajah: tekstur lukis per ekspresi
+    const faces = faceTextures({
+      skin: look.skin,
+      brow: rig.brow === 'bushy' ? shade(look.hair, 0.85) : '#' + new THREE.Color(look.hair).lerp(new THREE.Color('#7a4a38'), 0.4).getHexString(),
+      eyes: rig.eyes ?? 1,
+      bushy: rig.brow === 'bushy',
+      blush: rig.blush ?? 0.5,
+      lashes: !!rig.lashes,
+      glasses: !!look.acc?.includes('glasses'),
+      princess: !!rig.princess,
+      stache: rig.beard ? (rig.beard === 'full' ? '#f4efe6' : shade(look.hair, 0.9)) : null,
+    })
+    const faceMat = toonSoft('#ffffff').clone()
+    faceMat.map = faces.neutral
+    faceMat.transparent = true
+    faceMat.depthWrite = false
+    faceMat.polygonOffset = true
+    faceMat.polygonOffsetFactor = -2
+    const face = new THREE.Mesh(pl.faceGeo, faceMat)
+    face.renderOrder = 2
+    J.head.add(face)
+    // jangkar tangan kanan untuk barang yang dipegang
+    const handA = new THREE.Group()
+    handA.position.set(...pl.hand)
+    J.elR.add(handA)
+    // pose diam: lengan sedikit menjauh dari badan
+    root.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(root)
+    const k = pl.H / Math.max(0.01, box.max.y - box.min.y)
+    root.scale.setScalar(k)
+    root.position.y = -box.min.y * k
+    return { root, J, faces, faceMat, handA, k }
+  }, [pl, look, rig])
+
+  const outer = useRef<THREE.Group>(null)
+  const char = useRef<THREE.Group>(null)
+  const handPortal = useRef<THREE.Group>(null)
+  const phase = useRef(Math.random() * 10)
+  const seed = useMemo(() => Math.random() * 3, [])
+  const f = useRef({ yaw: 0, pitch: 0, tilt: 0, idleYaw: 0, idleAt: 4, happy: 0, w: 0, sit: 0, blink: 0, next: 1 + Math.random() * 3, expr: 'neutral' as Expr, sway: 0, swayV: 0, swayZ: 0, swayZV: 0, lastYaw: NaN, turn: 0, accel: 0, idle: 'none' as Idle, idleT0: 0, idleUntil: 2 + Math.random() * 4, g: 0, gk: 'none' as string })
+
+  useFrame(({ clock }, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.05)
+    const t = clock.elapsedTime
+    const F = f.current
+    const J = built.J
+    const seated = typeof sit === 'function' ? sit() : !!sit
+    const wGoal = seated ? 0 : speed ? THREE.MathUtils.clamp(speed(), 0, 1) : 0
+    const wPrev = F.w
+    F.w += (wGoal - F.w) * (1 - Math.exp(-9 * dt))
+    F.accel += ((F.w - wPrev) / Math.max(dt, 1e-3) - F.accel) * (1 - Math.exp(-8 * dt))
+    F.sit += ((seated ? 1 : 0) - F.sit) * (1 - Math.exp(-12 * dt))
+    const w = F.w
+    // langkah: frekuensi mengikuti kecepatan (kaki tidak meluncur)
+    phase.current += dt * (2.4 + w * 10)
+    const p = phase.current
+    const s = Math.sin(p)
+    const c = Math.cos(p)
+    const speaking = !!who && voice.typing && voice.who === who
+    const dl = useDialog.getState()
+    const line = dl.lines[dl.i]
+    const mine = !!line && !!who && voice.who === who
+    const emo: Emotion = line ? voice.emo : 'neutral'
+    F.happy += ((emo === 'happy' || wave ? 1 : 0) - F.happy) * (1 - Math.exp(-4 * dt))
+    const breath = Math.sin(t * 2.1 + seed)
+    const sitK = F.sit
+    const hunch = BODY[rig.build ?? (look.dress ? 'girl' : 'boy')].hunch
+    // condong saat berbelok: dari perubahan arah hadap dunia
+    if (outer.current) {
+      outer.current.getWorldQuaternion(tmpQ)
+      tmpE.setFromQuaternion(tmpQ, 'YXZ')
+      if (!Number.isNaN(F.lastYaw)) {
+        let d = tmpE.y - F.lastYaw
+        d = Math.atan2(Math.sin(d), Math.cos(d))
+        F.turn += (THREE.MathUtils.clamp(d / Math.max(dt, 1e-3), -6, 6) - F.turn) * (1 - Math.exp(-6 * dt))
+      }
+      F.lastYaw = tmpE.y
+    }
+    const lean = THREE.MathUtils.clamp(-F.turn * 0.035 * w, -0.16, 0.16)
+    // antisipasi: mulai jalan condong maju, berhenti mendadak condong mundur sebentar
+    const antic = THREE.MathUtils.clamp(F.accel * 0.03, -0.12, 0.12)
+
+    // --- pilih aksi diam (warga & pemain) ketika benar-benar diam
+    const still = w < 0.05 && !seated && !line && !wave && !hold && !act
+    if (!still) F.idle = 'none'
+    else if (t > F.idleUntil) {
+      F.idle = F.idle === 'none' ? (rig.smiley && Math.random() < 0.3 ? 'clap' : IDLES[Math.floor(Math.random() * IDLES.length)]) : 'none'
+      F.idleT0 = t
+      F.idleUntil = t + (F.idle === 'none' ? 2.5 + Math.random() * 4 : F.idle === 'shift' ? 3.5 : 2.2)
+    }
+    const it = t - F.idleT0
+    const env = Math.min(1, it * 3, Math.max(0, F.idleUntil - t) * 3) // masuk-keluar halus
+    const idle = F.idle
+
+    // --- kaki: ayun + lutut menekuk tepat saat kaki melayang (passing)
+    const swing = 0.55 * w
+    const shiftHip = idle === 'shift' ? Math.sin(it * 1.4) * 0.05 * env : 0
+    const toe = idle === 'tiptoe' ? Math.max(0, Math.sin(it * 4)) * env : 0
+    J.thL.rotation.set(-s * swing - sitK * 1.5, 0, 0.02 + shiftHip)
+    J.thR.rotation.set(s * swing - sitK * 1.5, 0, -0.02 + shiftHip)
+    J.knL.rotation.x = w * (0.1 + 0.95 * Math.max(0, Math.sin(p - 0.9))) + sitK * 1.5 + toe * 0.15
+    J.knR.rotation.x = w * (0.1 + 0.95 * Math.max(0, Math.sin(p + Math.PI - 0.9))) + sitK * 1.5 + toe * 0.15
+    // pinggul & bahu berlawanan arah; badan condong saat jalan + belok + antisipasi
+    J.hips.rotation.set(0, s * 0.12 * w, s * 0.04 * w + shiftHip * 0.6)
+    J.torso.rotation.set(hunch + 0.08 * w + antic + breath * 0.015 * (1 - w), -s * 0.16 * w, lean - shiftHip * 0.8)
+    J.torso.scale.set(1 + breath * 0.012 * (1 - w), 1, 1 + breath * 0.012 * (1 - w))
+
+    // --- lengan: ayun dengan siku tertinggal; gestur bicara bergantian
+    const gA = speaking ? Math.sin(t * 3.1 + seed) : 0
+    const gB = speaking ? Math.sin(t * 2.3 + seed + 1.7) : 0
+    const idleArm = Math.sin(t * 1.3 + seed) * 0.03 * (1 - w)
+    let shL: [number, number, number] = [s * 0.5 * w - sitK * 0.45, 0, 0.1 + idleArm + F.happy * 0.06]
+    let shR: [number, number, number] = [-s * 0.5 * w - sitK * 0.45, 0, -0.1 - idleArm - F.happy * 0.06]
+    let elL = -0.18 - 0.4 * w * (0.5 + 0.5 * Math.sin(p - 0.9)) - sitK * 0.5
+    let elR = -0.18 - 0.4 * w * (0.5 + 0.5 * Math.sin(p + Math.PI - 0.9)) - sitK * 0.5
+    if (speaking) {
+      shL = [shL[0] - Math.max(0, gA) * 0.55, 0, shL[2] + 0.12 + Math.max(0, gA) * 0.25]
+      shR = [shR[0] - Math.max(0, gB) * 0.55, 0, shR[2] - 0.12 - Math.max(0, gB) * 0.25]
+      elL -= 0.3 + Math.max(0, gA) * 0.5
+      elR -= 0.3 + Math.max(0, gB) * 0.5
+    }
+    // emosi dialog milik tokoh ini
+    let hop = 0
+    if (mine && w < 0.2) {
+      if (emo === 'happy') {
+        shL = [-0.5, 0, 0.9]
+        shR = [-0.5, 0, -0.9]
+        elL = elR = -0.6
+        hop = Math.max(0, Math.sin(t * 9)) * 0.03
+      } else if (emo === 'curious') {
+        shR = [-1.15, 0, -0.15]
+        elR = -2.1
+      } else if (emo === 'soft') {
+        shL = [-0.55, 0, -0.35]
+        shR = [-0.55, 0, 0.35]
+        elL = elR = -1.35
+      }
+    }
+    // aksi diam
+    if (idle === 'stretch') {
+      shL = [shL[0], 0, THREE.MathUtils.lerp(shL[2], 2.7, env)]
+      shR = [shR[0], 0, THREE.MathUtils.lerp(shR[2], -2.7, env)]
+      elL = THREE.MathUtils.lerp(elL, -0.2, env)
+      elR = THREE.MathUtils.lerp(elR, -0.2, env)
+    } else if (idle === 'behind') {
+      shL = [THREE.MathUtils.lerp(shL[0], 0.55, env), 0, THREE.MathUtils.lerp(shL[2], -0.15, env)]
+      shR = [THREE.MathUtils.lerp(shR[0], 0.55, env), 0, THREE.MathUtils.lerp(shR[2], 0.15, env)]
+      elL = elR = THREE.MathUtils.lerp(elL, -0.9, env)
+    } else if (idle === 'scratch') {
+      shR = [THREE.MathUtils.lerp(shR[0], -2.2, env), 0, THREE.MathUtils.lerp(shR[2], -0.6, env)]
+      elR = THREE.MathUtils.lerp(elR, -1.6 + Math.sin(it * 14) * 0.25 * env, env)
+    } else if (idle === 'clap') {
+      const cl = Math.abs(Math.sin(it * 7))
+      shL = [-0.9 * env, 0, -0.1 - cl * 0.25 * env]
+      shR = [-0.9 * env, 0, 0.1 + cl * 0.25 * env]
+      elL = elR = -1.0 * env
+      hop = Math.max(0, Math.sin(it * 7)) * 0.02 * env
+    }
+    // kegiatan warga (saat tidak berjalan, tidak bicara, tidak melambai)
+    const busy = act && w < 0.1 && !mine && !wave && (!seated || act === 'fish')
+    if (busy) {
+      if (act === 'knead') {
+        const k = Math.sin(t * 4.2 + seed)
+        shL = [-0.85 - k * 0.15, 0, -0.18]
+        shR = [-0.85 + k * 0.15, 0, 0.18]
+        elL = -0.75 + k * 0.25
+        elR = -0.75 - k * 0.25
+      } else if (act === 'water') {
+        shR = [-1.0, 0, 0.05]
+        elR = -0.5 + Math.sin(t * 2) * 0.08
+        shL = [-0.35, 0, 0.12]
+        elL = -0.6
+      } else if (act === 'fish') {
+        const bob = Math.sin(t * 1.7 + seed) * 0.06
+        shL = [-1.05 + bob, 0, -0.25]
+        shR = [-1.05 + bob, 0, 0.25]
+        elL = elR = -0.55
+      } else if (act === 'play') {
+        const cl = Math.abs(Math.sin(t * 6))
+        shL = [-0.95, 0, -0.1 - cl * 0.3]
+        shR = [-0.95, 0, 0.1 + cl * 0.3]
+        elL = elR = -0.9
+        hop = Math.max(0, Math.sin(t * 3.2 + seed)) * 0.05
+      } else if (act === 'wait') {
+        shL = [0.5, 0, -0.12]
+        shR = [0.5, 0, 0.12]
+        elL = elR = -0.85
+        hop = Math.max(0, Math.sin(t * 1.6)) * 0.012
+      }
+    }
+    if (wave) {
+      shR = [0.25, 0, -2.4 + Math.sin(t * 2.2) * 0.05]
+      elR = -0.3
+      J.elR.rotation.set(-0.3, 0, -0.35 + Math.sin(t * 9) * 0.45)
+    } else if (hold) {
+      shR = [-0.55 + s * 0.05 * w, 0, 0.22]
+      elR = -1.25
+    }
+    J.shL.rotation.set(...shL)
+    J.shR.rotation.set(...shR)
+    J.elL.rotation.set(elL, 0, 0)
+    if (!wave) J.elR.rotation.set(elR, 0, 0)
+
+    // --- kepala: menatap titik perhatian / sesekali melihat sekeliling; stabil saat jalan
+    let yawGoal = 0
+    let pitchGoal = -hunch * 0.8 - 0.06 * w
+    const target = attend?.()
+    if (target && outer.current) {
+      outer.current.getWorldPosition(tmpV)
+      outer.current.getWorldQuaternion(tmpQ)
+      tmpE.setFromQuaternion(tmpQ, 'YXZ')
+      let a = Math.atan2(target[0] - tmpV.x, target[1] - tmpV.z) - tmpE.y
+      a = Math.atan2(Math.sin(a), Math.cos(a))
+      if (Math.abs(a) < 2) yawGoal = THREE.MathUtils.clamp(a, -0.9, 0.9)
+    } else if (w < 0.1 && !seated && !busy) {
+      if (t > F.idleAt) {
+        F.idleAt = t + 2.5 + Math.random() * 4
+        F.idleYaw = Math.random() < 0.4 ? 0 : (Math.random() - 0.5) * 1.1
+      }
+      yawGoal = F.idleYaw
+    }
+    if (busy) pitchGoal += act === 'knead' || act === 'water' ? 0.3 : act === 'fish' ? 0.05 : 0
+    if (idle === 'stretch') pitchGoal -= 0.25 * env
+    if (emo === 'soft' && mine) pitchGoal += 0.2
+    if (speaking) pitchGoal += Math.sin(t * 7.3 + seed) * 0.06
+    yawGoal += F.turn * 0.05 * w // kepala melihat ke arah belokan lebih dulu
+    F.yaw += (yawGoal - F.yaw) * (1 - Math.exp(-4 * dt))
+    F.pitch += (pitchGoal - F.pitch) * (1 - Math.exp(-6 * dt))
+    F.tilt += ((emo === 'curious' && line ? 0.18 : 0) + F.happy * 0.06 - F.tilt) * (1 - Math.exp(-5 * dt))
+    // kepala menahan goyangan badan (sedikit tertinggal)
+    J.head.rotation.set(F.pitch - antic * 0.6 + Math.abs(c) * 0.03 * w, F.yaw + s * 0.1 * w, Math.sin(t * 1.3 + seed) * 0.03 + F.tilt - lean * 0.6)
+
+    // --- rambut & rok: pegas orde-2 di dua sumbu (berayun setelah berhenti & berbelok)
+    const swayGoal = 0.16 * w + Math.abs(c) * 0.05 * w - antic * 1.2
+    F.swayV += ((swayGoal - F.sway) * 40 - F.swayV * 6) * dt
+    F.sway += F.swayV * dt
+    const swayZGoal = -lean * 1.6 + s * 0.05 * w
+    F.swayZV += ((swayZGoal - F.swayZ) * 32 - F.swayZV * 5) * dt
+    F.swayZ += F.swayZV * dt
+    J.hairBack.rotation.set(F.sway + Math.sin(t * 1.6 + seed) * 0.03 - F.pitch * 0.5, 0, F.swayZ)
+    J.skirt.rotation.set(F.sway * 0.6 + sitK * -0.5, 0, F.swayZ * 0.6)
+    if (rig.princess) J.skirt.scale.set(1, 1 - 0.4 * sitK, 1)
+
+    // --- badan naik-turun dua kali per langkah + mampat saat kaki menapak; duduk; jinjit; lompat kecil
+    if (char.current) {
+      const happyHop = F.happy > 0.5 && !seated && w < 0.1 && !mine ? Math.max(0, Math.sin(t * 7)) * 0.025 : 0
+      const bob = (Math.abs(c) - 0.5) * 0.05 * w + happyHop + hop + toe * 0.035
+      char.current.position.y = bob - sitK * (pl.hipY * built.k - SEAT_HIP)
+      char.current.position.z = -sitK * 0.12
+      const squash = 1 - Math.max(0, -Math.cos(2 * p)) * 0.035 * w - (hop > 0.001 ? 0 : 0)
+      char.current.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash))
+    }
+
+    // ekspresi wajah
+    const forced = (window as unknown as { __expr?: Expr }).__expr
+    if (t > F.next) {
+      F.blink = 0.13
+      F.next = t + (Math.random() < 0.2 ? 0.25 : 2.2 + Math.random() * 3)
+    }
+    F.blink = Math.max(0, F.blink - dt)
+    let base: Expr = 'neutral'
+    if (wave || (emo === 'happy' && line && who && voice.who === who) || (rig.smiley && !speaking)) base = 'happy'
+    else if (line && emo === 'curious') base = 'think'
+    else if (line && emo === 'soft') base = 'soft'
+    let ex: Expr = base
+    if (speaking && Math.abs(Math.sin(t * 13 + Math.sin(t * 5))) > 0.45) ex = 'talk'
+    else if (F.blink > 0 && base !== 'happy') ex = 'blink'
+    if (forced) ex = forced
+    if (ex !== F.expr) {
+      F.expr = ex
+      built.faceMat.map = built.faces[ex]
+    }
+    // jangkar tangan kanan (buket) mengikuti tangan
+    if (handPortal.current) {
+      built.handA.updateWorldMatrix(true, false)
+      char.current!.updateWorldMatrix(true, false)
+      tmpV.setFromMatrixPosition(built.handA.matrixWorld)
+      char.current!.worldToLocal(tmpV)
+      handPortal.current.position.copy(tmpV)
+      // buket selalu tegak (bunga di atas, kertas di genggaman), hanya ikut condong sedikit saat berjalan
+      handPortal.current.rotation.set(0.08 * w, 0, -0.05 + s * 0.04 * w)
+    }
+  })
+
+  return (
+    <group
+      ref={(g) => {
+        outer.current = g
+        if (typeof ref === 'function') ref(g)
+        else if (ref) ref.current = g
+      }}
+      position={position}
+      rotation={[0, rotation, 0]}
+      scale={scale}
+    >
+      <Blob size={0.62} />
+      <group ref={char}>
+        <primitive object={built.root} />
+        <group ref={handPortal}>{hold && <group position={[0, -0.12, 0.03]} rotation={[0.18, 0, 0.12]}>{hold}</group>}</group>
+      </group>
+    </group>
+  )
+})

@@ -3,9 +3,13 @@ import { AnimatePresence, motion } from 'motion/react'
 import { EVIDENCE, type Evidence } from '../content'
 import { useGame } from '../store'
 import { sfx } from '../sfx'
+import { snd } from '../audio'
+import { isPaused } from '../settings'
 
-const HINT_AT = [40, 80] // detik
-const SKIP_AFTER = 25 // detik setelah hint kedua
+// Petunjuk bertingkat: ketukan 1 = petunjuk kecil (langsung), ketukan 2 = petunjuk besar
+// (10 detik kemudian), ketukan 3 = bagian jawaban disorot (10 detik kemudian).
+const HINT_GAP = 10 // detik antar-petunjuk
+const SKIP_AFTER = 25 // detik setelah sorotan
 const EASE = [0.22, 1, 0.36, 1] as const
 
 // Percikan emas saat bukti terpecahkan.
@@ -28,27 +32,47 @@ function Burst() {
   )
 }
 
-export function Shell({ ev, children, solved, shaking = false, hold = 1700 }: { ev: Evidence; children: ReactNode; solved: boolean; shaking?: boolean; hold?: number }) {
+export function Shell({
+  ev,
+  children,
+  solved,
+  shaking = false,
+  hold = 1700,
+  steps,
+  step = 0,
+}: {
+  ev: Evidence
+  children: ReactNode
+  solved: boolean
+  shaking?: boolean
+  hold?: number
+  steps?: string[]
+  step?: number
+}) {
   const back = useGame((s) => s.back)
   const solve = useGame((s) => s.solve)
   const done = useGame((s) => s.solved)
   const [t, setT] = useState(0)
   const [shown, setShown] = useState(0)
+  const [lastAt, setLastAt] = useState(-HINT_GAP)
 
   useEffect(() => {
-    const id = setInterval(() => setT((v) => v + 1), 1000)
+    // jam petunjuk ikut berhenti saat jeda
+    const id = setInterval(() => !isPaused() && setT((v) => v + 1), 1000)
     return () => clearInterval(id)
   }, [])
 
   useEffect(() => {
     if (!solved) return
     sfx('fx_chime', 0.7)
+    snd.fanfare()
     const id = setTimeout(solve, hold)
     return () => clearTimeout(id)
   }, [solved, solve, hold])
 
-  const available = HINT_AT.filter((s) => t >= s).length
-  const canSkip = shown >= 2 && t >= HINT_AT[1] + SKIP_AFTER
+  const wait = Math.max(0, Math.ceil(lastAt + HINT_GAP - t))
+  const ready = shown === 0 || wait === 0
+  const canSkip = shown >= 3 && t >= lastAt + SKIP_AFTER
 
   return (
     <motion.div
@@ -59,22 +83,31 @@ export function Shell({ ev, children, solved, shaking = false, hold = 1700 }: { 
       transition={{ duration: 0.55, ease: EASE }}
     >
       <header className="sheet-head">
-        <button className="ghost back" onClick={back} aria-label="kembali ke meja">
-          ← meja
+        <button className="ghost back" onClick={back} aria-label="kembali ke desa">
+          ← desa
         </button>
         <div className="sheet-title">
-          <small>BUKTI #{ev.no}</small>
+          <small>KENANGAN #{ev.no}</small>
           <h2>{ev.title}</h2>
         </div>
-        <div className="progress" aria-label={`${done.length} dari 4 bukti terpecahkan`}>
+        <div className="progress" aria-label={`${done.length} dari 4 kenangan ditemukan`}>
           {EVIDENCE.map((e) => (
             <i key={e.id} className={(done.includes(e.id) ? 'got' : '') + (e.id === ev.id ? ' here' : '')} />
           ))}
         </div>
       </header>
       <p className="brief">{ev.brief}</p>
+      {steps && (
+        <ol className="pz-steps" aria-label="tahap">
+          {steps.map((label, i) => (
+            <li key={label} className={i < step || solved ? 'ok' : i === step ? 'now' : ''}>
+              <b>{i + 1}</b> {label}
+            </li>
+          ))}
+        </ol>
+      )}
       <motion.div
-        className={'stage' + (solved ? ' solved' : '')}
+        className={'stage' + (solved ? ' solved' : '') + (shown >= 3 && !solved ? ' hl' : '')}
         animate={shaking ? { x: [0, -9, 8, -6, 4, 0] } : { x: 0 }}
         transition={{ duration: 0.42, ease: 'easeOut' }}
       >
@@ -94,23 +127,30 @@ export function Shell({ ev, children, solved, shaking = false, hold = 1700 }: { 
               <b>petunjuk {i + 1}</b> {h}
             </motion.p>
           ))}
+          {shown >= 3 && (
+            <motion.p key="hl" className="hint" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}>
+              <b>sorotan</b> lihat bagian yang bersinar ✦
+            </motion.p>
+          )}
         </AnimatePresence>
         <div className="hint-row">
-          {shown < 2 && !solved && (
+          {shown < 3 && !solved && (
             <button
-              className={'pill' + (available > shown ? ' glow' : '')}
-              disabled={available <= shown}
+              className={'pill' + (ready ? ' glow' : '')}
+              disabled={!ready}
               onClick={() => {
                 sfx('fx_pen_scribble', 0.4)
                 setShown((v) => v + 1)
+                setLastAt(t)
+                useGame.getState().stat({ hintUsed: true })
               }}
             >
-              {available > shown ? '✦ minta petunjuk' : 'petunjuk segera tersedia…'}
+              {!ready ? `petunjuk berikutnya ${wait} dtk` : shown === 0 ? '✦ Petunjuk' : shown === 1 ? '✦ Petunjuk lebih jelas' : '✦ Sorot jawabannya'}
             </button>
           )}
           {canSkip && !solved && (
             <button className="pill" onClick={solve}>
-              lewati bukti ini
+              lewati yang ini
             </button>
           )}
         </div>
@@ -125,6 +165,7 @@ export function useWrong(lines: string[]) {
   const [msg, setMsg] = useState<string | null>(null)
   const [shaking, setShaking] = useState(false)
   const say = () => {
+    snd.bad()
     setShaking(true)
     setTimeout(() => setShaking(false), 450)
     if (!lines.length) return

@@ -1,16 +1,17 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { animate, motion, motionValue } from 'motion/react'
 import { ticketCanvas } from '../art'
-import { evidenceOf } from '../store'
+import { evidenceOf, useGame } from '../store'
 import { sfx } from '../sfx'
 import { Shell, useWrong } from './Shell'
+import { snd } from '../audio'
 
-const COLS = 3
+const COLS = 4
 const ROWS = 2
 const N = COLS * ROWS
-// urutan acak tetap (supaya tidak kebetulan sudah benar) dan dua potongan terbalik
-const START = [4, 0, 5, 2, 1, 3]
-const START_ROT = [0, 180, 0, 0, 180, 0]
+// urutan acak tetap (supaya tidak kebetulan sudah benar) dan tiga potongan terbalik
+const START = [5, 0, 7, 2, 6, 1, 3, 4]
+const START_ROT = [0, 180, 0, 0, 180, 0, 180, 0]
 const SWAP = { type: 'spring', stiffness: 420, damping: 32 } as const
 const DRAG_FROM = 6 // px sebelum ketukan dianggap geseran
 
@@ -24,8 +25,10 @@ interface Drag {
 
 export default function Ticket() {
   const ev = evidenceOf('ticket')
-  const [order, setOrder] = useState(START) // order[slot] = piece
-  const [rot, setRot] = useState(START_ROT) // rot[piece]
+  // sobekan sudah dikumpulkan di dunia (tantangan Tiket Tertiup Angin): tiket langsung utuh, tinggal digosok
+  const caught = useGame.getState().flags.includes('ch-ticket')
+  const [order, setOrder] = useState(() => (caught ? START.map((_, i) => i) : START)) // order[slot] = piece
+  const [rot, setRot] = useState(() => (caught ? START_ROT.map(() => 0) : START_ROT)) // rot[piece]
   const [sel, setSel] = useState<number | null>(null)
   // Posisi jari tidak lewat state React: geseran langsung menulis ke motion value, jadi tiap gerakan
   // tidak merender ulang semua potongan. State hanya berubah saat potongan terangkat atau slot tujuan berganti.
@@ -35,8 +38,13 @@ export default function Ticket() {
   const [over, setOver] = useState<number | null>(null)
   const grid = useRef<HTMLDivElement>(null)
   const [msg, wrong, shaking] = useWrong(ev.wrong)
-  const solved = order.every((p, s) => p === s) && rot.every((r) => r % 360 === 0)
-  const url = useMemo(() => ticketCanvas(solved).toDataURL('image/jpeg', 0.9), [solved])
+  const assembled = order.every((p, s) => p === s) && rot.every((r) => r % 360 === 0)
+  const [scratched, setScratched] = useState(false)
+  const solved = assembled && scratched
+  const url = useMemo(() => ticketCanvas(assembled).toDataURL('image/jpeg', 0.9), [assembled])
+  useEffect(() => {
+    if (assembled) snd.good()
+  }, [assembled])
   const placed = order.filter((p, s) => p === s && rot[p] % 360 === 0).length
 
   const swap = (a: number, b: number) => {
@@ -50,7 +58,7 @@ export default function Ticket() {
 
   // Ketuk satu keping lalu keping lain untuk menukar (cara lama, tetap jalan).
   const tap = (slot: number) => {
-    if (solved) return
+    if (assembled) return
     if (sel === null) {
       setSel(slot)
       sfx('fx_paper_tap', 0.4)
@@ -68,7 +76,7 @@ export default function Ticket() {
   }
 
   const down = (e: React.PointerEvent, slot: number) => {
-    if (solved) return
+    if (assembled) return
     ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
     drag.current = { slot, x0: e.clientX, y0: e.clientY, moved: false, over: null }
   }
@@ -124,8 +132,8 @@ export default function Ticket() {
   }
 
   return (
-    <Shell ev={ev} solved={solved} shaking={shaking}>
-      <div ref={grid} className={'ticket-grid' + (solved ? ' done' : '')}>
+    <Shell ev={ev} solved={solved} shaking={shaking} steps={['susun tiket', 'gosok angkanya']} step={assembled ? 1 : 0}>
+      <div ref={grid} className={'ticket-grid' + (assembled ? ' done' : '')} style={{ gridTemplateColumns: `repeat(${COLS}, 1fr)` }}>
         {order.map((p, slot) => {
           const cx = p % COLS
           const cy = Math.floor(p / COLS)
@@ -138,9 +146,9 @@ export default function Ticket() {
               transition={SWAP}
               animate={{
                 rotate: rot[p],
-                scale: isHeld ? 1.1 : sel === slot && !solved ? 1.06 : target ? 0.94 : 1,
+                scale: isHeld ? 1.1 : sel === slot && !assembled ? 1.06 : target ? 0.94 : 1,
               }}
-              className={'piece' + (sel === slot && !solved ? ' sel' : '') + (isHeld ? ' held' : '') + (target ? ' target' : '')}
+              className={'piece' + (sel === slot && !assembled ? ' sel' : '') + (isHeld ? ' held' : '') + (target ? ' target' : '')}
               onPointerDown={(e) => down(e, slot)}
               onPointerMove={move}
               onPointerUp={up}
@@ -157,16 +165,91 @@ export default function Ticket() {
             />
           )
         })}
+        {assembled && !scratched && <Scratch onDone={() => setScratched(true)} />}
         {solved && <div className="shine" aria-hidden />}
       </div>
-      <div className="tools">
-        <button className="pill" disabled={sel === null || solved} onClick={rotate}>
-          ↻ putar potongan
-        </button>
-      </div>
+      {!assembled && (
+        <div className="tools">
+          <button className="pill" disabled={sel === null} onClick={rotate}>
+            ↻ putar potongan
+          </button>
+        </div>
+      )}
       <p className="react">
-        {solved ? `tiket untuk ${ev.digit} orang…` : msg ?? (held !== null ? 'lepas di tempat tujuannya' : `${placed} dari ${N} potongan sudah pas · geser untuk memindah`)}
+        {solved
+          ? `tiket untuk ${ev.digit} orang…`
+          : assembled
+            ? 'tiketnya utuh! tapi angkanya ketutupan noda. gosok pakai jarimu'
+            : (msg ?? (held !== null ? 'lepas di tempat tujuannya' : `${placed} dari ${N} potongan sudah pas · geser untuk memindah`))}
       </p>
     </Shell>
+  )
+}
+
+// Lapisan noda di sobekan tiket: digosok dengan jari sampai angkanya terlihat.
+function Scratch({ onDone }: { onDone: () => void }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const down = useRef(false)
+  const last = useRef(0)
+  const finished = useRef(false)
+  useEffect(() => {
+    const c = ref.current!
+    const x = c.getContext('2d')!
+    const g = x.createLinearGradient(0, 0, c.width, c.height)
+    g.addColorStop(0, '#b9b2c9')
+    g.addColorStop(0.5, '#e3dff0')
+    g.addColorStop(1, '#a9a1bd')
+    x.fillStyle = g
+    x.fillRect(0, 0, c.width, c.height)
+    x.fillStyle = 'rgba(59,42,74,.55)'
+    for (let i = 0; i < 40; i++) x.fillRect((i * 37) % c.width, (i * 53) % c.height, 3, 3)
+    x.fillStyle = '#3b2a4a'
+    x.font = '700 16px "Baloo 2", system-ui, sans-serif'
+    x.textAlign = 'center'
+    x.fillText('gosok', c.width / 2, c.height / 2 - 4)
+    x.fillText('di sini', c.width / 2, c.height / 2 + 16)
+  }, [])
+  const rub = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!down.current || finished.current) return
+    const c = ref.current!
+    const r = c.getBoundingClientRect()
+    const px = ((e.clientX - r.left) / r.width) * c.width
+    const py = ((e.clientY - r.top) / r.height) * c.height
+    const x = c.getContext('2d')!
+    x.globalCompositeOperation = 'destination-out'
+    x.beginPath()
+    x.arc(px, py, 16, 0, Math.PI * 2)
+    x.fill()
+    const now = performance.now()
+    if (now - last.current > 90) {
+      last.current = now
+      snd.step('grass')
+      // hitung berapa persen yang sudah bersih
+      const d = x.getImageData(0, 0, c.width, c.height).data
+      let clear = 0
+      for (let i = 3; i < d.length; i += 16) if (d[i] < 40) clear++
+      if (clear / (d.length / 16) > 0.55) {
+        finished.current = true
+        c.style.opacity = '0'
+        snd.sparkle()
+        setTimeout(onDone, 350)
+      }
+    }
+  }
+  return (
+    <canvas
+      ref={ref}
+      width={120}
+      height={100}
+      className="scratch"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        down.current = true
+        rub(e)
+      }}
+      onPointerMove={rub}
+      onPointerUp={() => (down.current = false)}
+      onPointerCancel={() => (down.current = false)}
+    />
   )
 }
