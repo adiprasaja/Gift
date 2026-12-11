@@ -4,7 +4,8 @@ import * as THREE from 'three'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { Scatter, Prop, useParts, type ScatterItem } from './Models'
 import { toon } from './toon'
-import { FluffyTrees, type FluffyAt } from './Trees'
+import { LIVE } from './batch'
+import { Conifers, FluffyTrees, type ConiferAt, type FluffyAt } from './Trees'
 import { KitMesh } from './kit/KitMesh'
 import { archShape } from './kit/build'
 import { chimney, cottageWalls, cottageWindow, doorFrame, gableRoof, ivy, lantern, planter } from './kit/parts'
@@ -58,6 +59,7 @@ export function Forest({ trees, shadows = true, palette = 0 }: { trees: TreeAt[]
     const g: Record<string, ScatterItem[]> = {}
     const put = (k: string, it: ScatterItem) => (g[k] ??= []).push(it)
     const fluffy: FluffyAt[] = []
+    const pines: ConiferAt[] = []
     const bananas: [number, number, number, number][] = []
     const frangi: [number, number, number, number][] = []
     for (const [x, z, s, kind = 'round'] of trees) {
@@ -66,22 +68,24 @@ export function Forest({ trees, shadows = true, palette = 0 }: { trees: TreeAt[]
       const sc = s * (0.92 + hash(z, x) * 0.16)
       if (kind === 'banana') bananas.push([x, z, sc * 1.1, r])
       else if (kind === 'frangipani') frangi.push([x, z, sc * 1.05, r])
-      else if (kind === 'pine') put(h < 0.5 ? 'tree_pine1' : 'tree_pine2', [x, z, sc, r])
+      // cemara: rok daun berlapis prosedural (bukan model kerucut flat)
+      else if (kind === 'pine') pines.push({ x, z, s: sc * (h < 0.5 ? 1.05 : 0.95), r })
       else if (kind === 'palm') put(h < 0.5 ? 'tree_palm1' : 'tree_palm2', [x, z, sc, r])
       else if (kind === 'blossom') fluffy.push({ x, z, s: sc, r, kind: 'blossom' })
       else fluffy.push({ x, z, s: sc, r, kind: h < 0.6 ? 'puff' : h < 0.8 ? 'fruit' : 'oak' })
     }
-    return { g, bananas, frangi, fluffy }
+    return { g, bananas, frangi, fluffy, pines }
   }, [trees])
   return (
     <group>
       <FluffyTrees items={groups.fluffy} shadows={shadows} />
+      <Conifers items={groups.pines} shadows={shadows} />
       <Bananas items={groups.bananas} shadows={shadows} />
       <Frangipanis items={groups.frangi} shadows={shadows} />
       {Object.entries(groups.g).map(([k, items]) => {
         const pink = k.startsWith('pink:')
         const name = pink ? k.slice(5) : k
-        return <Scatter key={k} name={name} items={items} shadow={shadows} recolor={pink ? PINK : palette ? DARK : undefined} />
+        return <Scatter key={k} name={name} items={items} shadow={shadows} cell={60} recolor={pink ? PINK : palette ? DARK : undefined} />
       })}
     </group>
   )
@@ -159,7 +163,7 @@ export function tuftGeometry() {
 let tuftMat: THREE.MeshToonMaterial | null = null
 export function tuftMaterial() {
   if (!tuftMat) {
-    tuftMat = toon('#5aad4f').clone()
+    tuftMat = toon('#7fb34c').clone()
     tuftMat.side = THREE.DoubleSide
   }
   return tuftMat
@@ -186,6 +190,7 @@ export function Mill({ position, rotation = 0, height = 6.6 }: { position: [numb
         <mesh
           key={i}
           ref={/fan/.test(p.name) ? fan : undefined}
+          userData={/fan/.test(p.name) ? LIVE : undefined}
           geometry={p.geometry}
           material={p.material}
           matrixAutoUpdate={false}

@@ -19,7 +19,8 @@ export const useSettings = create<Settings>()(
 // ---------------------------------------------------------------------------
 // Jeda. Semua minigame memakai gameNow() alih-alih performance.now(), jadi waktu (dan semua
 // timer berbasis selisih waktu) benar-benar berhenti selama menu jeda terbuka.
-export const usePause = create<{ paused: boolean; page: 'menu' | 'howto' | 'settings' }>(() => ({ paused: false, page: 'menu' }))
+export type PausePage = 'menu' | 'howto' | 'settings' | 'export' | 'import' | 'link'
+export const usePause = create<{ paused: boolean; page: PausePage }>(() => ({ paused: false, page: 'menu' }))
 
 let pausedAt = 0
 let offset = 0

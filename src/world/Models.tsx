@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { propParts, useModel, type PropPart } from './assets'
+import { mergeParts } from './batch'
 
 // Komponen tampilan untuk model CC0:
 //   <Prop name="well" position=… />          satu objek
@@ -69,7 +70,8 @@ const UP = new THREE.Vector3(0, 1, 0)
 // Banyak salinan model. Item dikelompokkan per petak `cell` meter supaya kamera & peta bayangan
 // bisa membuang petak yang tidak terlihat (InstancedMesh hanya di-cull sebagai satu kesatuan).
 export function Scatter({ name, items, recolor, shadow = true, receive = false, cell = 14 }: { name: string; items: ScatterItem[]; recolor?: Recolor; shadow?: boolean; receive?: boolean; cell?: number }) {
-  const parts = useParts(name, recolor)
+  const raw = useParts(name, recolor)
+  const parts = useMemo(() => mergeParts(raw), [raw])
   const chunks = useMemo(() => {
     const m = new Map<string, ScatterItem[]>()
     for (const it of items) {
@@ -88,7 +90,7 @@ export function Scatter({ name, items, recolor, shadow = true, receive = false, 
   )
 }
 
-function ScatterPart({ part, items, shadow, receive }: { part: PropPart; items: ScatterItem[]; shadow: boolean; receive: boolean }) {
+function ScatterPart({ part, items, shadow, receive }: { part: Pick<PropPart, 'geometry' | 'material' | 'matrix'>; items: ScatterItem[]; shadow: boolean; receive: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null)
   useLayoutEffect(() => {
     const im = ref.current

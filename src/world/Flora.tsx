@@ -4,6 +4,8 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { leafPuff } from './Props'
 import { toon } from './toon'
+import { mergeParts } from './batch'
+import { useCull } from './cull'
 
 // Tanaman khas desa Indonesia, dibuat prosedural & di-instance (1 draw call per bagian):
 // pohon pisang (daun lebar melengkung) dan pohon kamboja (cabang meliuk + bunga putih-kuning).
@@ -98,9 +100,9 @@ function frangipani() {
     const ps: THREE.BufferGeometry[] = []
     for (let k = 0; k < 5; k++) {
       const b = a + (k / 5) * Math.PI * 2
-      ps.push(place(new THREE.SphereGeometry(0.085, 7, 4), M([p.x + Math.cos(b) * 0.075, p.y, p.z + Math.sin(b) * 0.075], [0, -b, 0.3], [1.3, 0.35, 0.75])))
+      ps.push(place(new THREE.SphereGeometry(0.085, 5, 3), M([p.x + Math.cos(b) * 0.075, p.y, p.z + Math.sin(b) * 0.075], [0, -b, 0.3], [1.3, 0.35, 0.75])))
     }
-    return { petals: ps, heart: place(new THREE.SphereGeometry(0.045, 6, 4), M([p.x, p.y + 0.025, p.z], [0, 0, 0])) }
+    return { petals: ps, heart: place(new THREE.SphereGeometry(0.045, 5, 3), M([p.x, p.y + 0.025, p.z], [0, 0, 0])) }
   }
   const petals: THREE.BufferGeometry[] = []
   const hearts: THREE.BufferGeometry[] = []
@@ -132,7 +134,8 @@ function Inst({ geo, mat, items, shadow = true, sway }: { geo: THREE.BufferGeome
   useLayoutEffect(() => {
     set(0)
     ref.current?.computeBoundingSphere()
-  })
+  }, [items])
+  useCull(sway ? [] : [ref], items, { pad: shadow ? 5 : 1 }) // yang bergoyang menulis ulang matriksnya sendiri
   const last = useRef(0)
   useFrame(({ clock }) => {
     // goyang angin pelan; cukup 15x per detik
@@ -140,8 +143,11 @@ function Inst({ geo, mat, items, shadow = true, sway }: { geo: THREE.BufferGeome
     last.current = clock.elapsedTime
     set(clock.elapsedTime)
   })
-  return <instancedMesh ref={ref} args={[geo, mat, items.length]} castShadow={shadow} receiveShadow frustumCulled={false} />
+  return <instancedMesh ref={ref} args={[geo, mat, items.length]} castShadow={shadow} receiveShadow frustumCulled={!sway} />
 }
+
+// bagian sewarna-polos satu tanaman → satu geometri berwarna per verteks
+const joined = (...parts: [THREE.BufferGeometry, string][]) => mergeParts(parts.map(([geometry, c]) => ({ geometry, material: toon(c), matrix: new THREE.Matrix4() })))[0]
 
 const leafMat = () => {
   const m = toon('#7fb069').clone()
@@ -152,25 +158,25 @@ const leafMat = () => {
 export function Bananas({ items, shadows = true }: { items: Item[]; shadows?: boolean }) {
   const g = banana()
   const leaf = useMemo(leafMat, [])
+  const wood = useMemo(() => joined([g.trunk, '#9a9a5a'], [g.fruit, '#c9d46a']), [g])
   if (!items.length) return null
   return (
     <group>
-      <Inst geo={g.trunk} mat={toon('#9a9a5a')} items={items} shadow={shadows} />
+      <Inst geo={wood.geometry} mat={wood.material} items={items} shadow={shadows} />
       <Inst geo={g.leaves} mat={leaf} items={items} shadow={shadows} sway={0.025} />
-      <Inst geo={g.fruit} mat={toon('#c9d46a')} items={items} shadow={false} />
     </group>
   )
 }
 
 export function Frangipanis({ items, shadows = true }: { items: Item[]; shadows?: boolean }) {
   const g = frangipani()
+  const tree = useMemo(() => joined([g.trunk, '#8b6a55'], [g.leaves, '#6f9f58']), [g])
+  const bloom = useMemo(() => joined([g.petals, '#fff8ec'], [g.hearts, '#ffc857']), [g]) // bunga tidak membuat bayangan (hemat segitiga)
   if (!items.length) return null
   return (
     <group>
-      <Inst geo={g.trunk} mat={toon('#8b6a55')} items={items} shadow={shadows} />
-      <Inst geo={g.leaves} mat={toon('#6f9f58')} items={items} shadow={shadows} />
-      <Inst geo={g.petals} mat={toon('#fff8ec')} items={items} shadow={false} />
-      <Inst geo={g.hearts} mat={toon('#ffc857')} items={items} shadow={false} />
+      <Inst geo={tree.geometry} mat={tree.material} items={items} shadow={shadows} />
+      <Inst geo={bloom.geometry} mat={bloom.material} items={items} shadow={false} />
     </group>
   )
 }

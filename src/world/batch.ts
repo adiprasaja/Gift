@@ -1,0 +1,299 @@
+import * as THREE from 'three'
+import { CAST_MIN } from './kit/build'
+
+// Penggabung draw call (pass cel iter4). Dua alat, keduanya tidak mengubah bentuk maupun warna:
+//  - bakeStatic: benda diam di bawah satu grup digabung per jenis material (& per petak dunia).
+//  - skinRigid : tokoh bersendi (boneka, kucing) jadi SkinnedMesh; tiap bagian terikat 100% ke
+//    sendinya, jadi geraknya persis seperti grup bersarang, tetapi satu draw call per material.
+// Material toon polos yang hanya beda warna disatukan: warnanya pindah ke warna verteks.
+
+/** grup yang digerakkan / muncul-hilang diberi tanda ini supaya tidak ikut dibekukan oleh bakeStatic */
+export const LIVE = { live: true }
+
+type Toon = THREE.MeshToonMaterial
+const own = (m: THREE.Material) => Object.prototype.hasOwnProperty.call(m, 'onBeforeCompile')
+const glows = (m: Toon) => m.emissiveIntensity > 0 && (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0)
+
+// material toon yang warnanya boleh pindah ke verteks (tanpa emisif: emisif dianimasikan siang/malam)
+const tintable = (m: THREE.Material): m is Toon => (m as Toon).isMeshToonMaterial && !own(m) && !m.transparent && !glows(m as Toon)
+
+// tekstur yang sama dengan pengulangan berbeda (jalan setapak) disatukan: pengulangannya pindah ke UV
+const plainMaps = new Map<string, THREE.Texture>()
+const mapKey = (t: THREE.Texture) => [t.source.uuid, t.wrapS, t.wrapT, t.flipY].join()
+function plainMap(t: THREE.Texture) {
+  const k = mapKey(t)
+  let p = plainMaps.get(k)
+  if (!p) {
+    p = t
+    if (t.repeat.x !== 1 || t.repeat.y !== 1 || t.offset.x !== 0 || t.offset.y !== 0 || t.rotation !== 0) {
+      p = t.clone()
+      p.repeat.set(1, 1)
+      p.offset.set(0, 0)
+      p.rotation = 0
+      p.needsUpdate = true
+    }
+    plainMaps.set(k, p)
+  }
+  return p
+}
+
+const matKey = (m: THREE.Material) => {
+  if (!tintable(m)) return m.uuid
+  const u = m.userData
+  return ['t', m.gradientMap?.uuid, m.map ? mapKey(m.map) : '', m.side, m.alphaTest, u.clean, u.soft, u.noCut, u.noCrease, u.noInk, u.wind].join('|')
+}
+const merged = new Map<string, Toon>()
+function mergedMaterial(m: THREE.Material): THREE.Material {
+  if (!tintable(m)) return m
+  const k = matKey(m)
+  let v = merged.get(k)
+  if (!v) {
+    v = new THREE.MeshToonMaterial({ color: '#ffffff', vertexColors: true, gradientMap: m.gradientMap, map: m.map ? plainMap(m.map) : null, side: m.side, alphaTest: m.alphaTest })
+    v.userData = { ...m.userData }
+    merged.set(k, v)
+  }
+  return v
+}
+
+interface Src {
+  mesh: THREE.Mesh
+  at: THREE.Matrix4 // ruang mesh → ruang hasil (grup statis, atau sendi)
+  bone: number
+}
+
+const v3 = new THREE.Vector3()
+const n3 = new THREE.Matrix3()
+const u3 = new THREE.Matrix3()
+// verteks/indeks awal satu sumber yang membuat bayangan (potongan kecil tidak, lihat Kit.merged)
+function castCount({ mesh, at }: Src) {
+  const g = mesh.geometry
+  const n = g.index ? g.index.count : g.attributes.position.count
+  if (g.userData.cast !== undefined && !g.index) return g.userData.cast as number
+  return g.boundingSphere && g.boundingSphere.radius * at.getMaxScaleOnAxis() < CAST_MIN ? 0 : n
+}
+function mergeSources(list: Src[], skinned: boolean, thin = false) {
+  const mat = list[0].mesh.material as THREE.Material
+  const tint = tintable(mat)
+  const useMap = !!(mat as Toon).map
+  const useCol = tint || !!(mat as Toon).vertexColors
+  let verts = 0
+  let inds = 0
+  // atribut selain bawaan (mis. aBand milik buih) disalin apa adanya
+  const extra = new Map<string, number>()
+  let colSize = 3
+  for (const { mesh } of list) {
+    const g = mesh.geometry
+    verts += g.attributes.position.count
+    inds += g.index ? g.index.count : g.attributes.position.count
+    if (!tint && useCol && g.attributes.color) colSize = Math.max(colSize, g.attributes.color.itemSize)
+    for (const [k, a] of Object.entries(g.attributes)) if (!/^(position|normal|uv\d?|color|tangent)$/.test(k)) extra.set(k, a.itemSize)
+  }
+  const pos = new Float32Array(verts * 3)
+  const nor = new Float32Array(verts * 3)
+  const uv = useMap ? new Float32Array(verts * 2) : null
+  const col = useCol ? new Float32Array(verts * colSize) : null
+  const joint = skinned ? new Uint8Array(verts * 4) : null
+  const weight = skinned ? new Float32Array(verts * 4) : null
+  const more = [...extra].map(([k, size]) => ({ k, size, data: new Float32Array(verts * size) }))
+  const idx = verts > 65535 ? new Uint32Array(inds) : new Uint16Array(inds)
+  let v0 = 0
+  // indeks dua bagian: [pembuat bayangan][sisanya]
+  const casts = list.map((s) => (thin ? castCount(s) : (s.mesh.geometry.index ?? s.mesh.geometry.attributes.position).count))
+  const castTotal = casts.reduce((s, n) => s + n, 0)
+  let iCast = 0
+  let iRest = castTotal
+  let li = 0
+  for (const { mesh, at, bone } of list) {
+    const g = mesh.geometry
+    const m = mesh.material as Toon
+    const P = g.attributes.position
+    const N = g.attributes.normal
+    const T = g.attributes.uv
+    const C = m.vertexColors ? g.attributes.color : undefined
+    n3.getNormalMatrix(at)
+    if (uv && m.map) {
+      m.map.updateMatrix()
+      u3.copy(tint ? m.map.matrix : u3.identity())
+    }
+    for (let i = 0; i < P.count; i++) {
+      const o = v0 + i
+      v3.fromBufferAttribute(P, i).applyMatrix4(at).toArray(pos, o * 3)
+      if (N) v3.fromBufferAttribute(N, i).applyMatrix3(n3).normalize().toArray(nor, o * 3)
+      if (uv && T) {
+        v3.set(T.getX(i), T.getY(i), 1).applyMatrix3(u3)
+        uv[o * 2] = v3.x
+        uv[o * 2 + 1] = v3.y
+      }
+      if (col) {
+        const c = tint ? m.color : null
+        col[o * colSize] = (C ? C.getX(i) : 1) * (c ? c.r : 1)
+        col[o * colSize + 1] = (C ? C.getY(i) : 1) * (c ? c.g : 1)
+        col[o * colSize + 2] = (C ? C.getZ(i) : 1) * (c ? c.b : 1)
+        if (colSize === 4) col[o * 4 + 3] = C && C.itemSize === 4 ? C.getW(i) : 1
+      }
+      if (joint && weight) {
+        joint[o * 4] = bone
+        weight[o * 4] = 1
+      }
+      for (const e of more) {
+        const a = g.attributes[e.k]
+        if (a) for (let c = 0; c < e.size; c++) e.data[o * e.size + c] = a.getComponent(i, c)
+      }
+    }
+    // skala cermin membalik arah segitiga
+    const flip = at.determinant() < 0
+    const n = g.index ? g.index.count : P.count
+    const own = casts[li++]
+    for (let i = 0; i < n; i++) {
+      const s = flip ? i - (i % 3) + (2 - (i % 3)) : i
+      idx[i < own ? iCast++ : iRest++] = v0 + (g.index ? g.index.getX(s) : s)
+    }
+    v0 += P.count
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
+  if (uv) g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  if (col) g.setAttribute('color', new THREE.BufferAttribute(col, colSize))
+  if (joint && weight) {
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(joint, 4))
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(weight, 4))
+  }
+  for (const e of more) g.setAttribute(e.k, new THREE.BufferAttribute(e.data, e.size))
+  g.setIndex(new THREE.BufferAttribute(idx, 1))
+  g.userData.cast = castTotal
+  return g
+}
+
+/**
+ * Gabungkan semua mesh diam di bawah `root`. Dilewati: grup bertanda LIVE, mesh ber-instance/bertulang,
+ * material transparan (kecuali userData.batch) & papan bergambar. Mesh asal hanya disembunyikan, jadi
+ * tetap bisa diketuk. `cell` = ukuran petak (m) supaya bagian di luar layar tetap tidak digambar.
+ * `receive` false = pengaturan receiveShadow tiap mesh dipertahankan (interior). Mengembalikan fungsi pembatalan.
+ */
+export function bakeStatic(root: THREE.Object3D, cell = 0, receive = true) {
+  root.updateWorldMatrix(true, true)
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert()
+  const groups = new Map<string, Src[]>()
+  const c = new THREE.Vector3()
+  const visit = (o: THREE.Object3D) => {
+    if (o !== root && o.userData.live) return
+    if (!o.visible) return
+    const mesh = o as THREE.Mesh
+    const m = mesh.material as THREE.Material
+    const plain = mesh.isMesh && !(mesh as THREE.InstancedMesh).isInstancedMesh && !(mesh as THREE.SkinnedMesh).isSkinnedMesh && !Array.isArray(m) && !o.children.length
+    if (plain && (m.userData.batch || (tintable(m) && !o.renderOrder) || ((m as Toon).isMeshToonMaterial && !m.transparent && !own(m) && !o.renderOrder))) {
+      const at = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld)
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
+      c.copy(mesh.geometry.boundingSphere!.center).applyMatrix4(at)
+      const spot = cell ? `${Math.floor(c.x / cell)},${Math.floor(c.z / cell)}` : ''
+      const key = [matKey(m), mesh.castShadow, receive || mesh.receiveShadow, o.renderOrder, spot].join('#')
+      let list = groups.get(key)
+      if (!list) groups.set(key, (list = []))
+      list.push({ mesh, at, bone: 0 })
+    }
+    for (const ch of o.children) visit(ch)
+  }
+  visit(root)
+  const made: THREE.Mesh[] = []
+  const hidden: [THREE.Mesh, boolean][] = []
+  for (const list of groups.values()) {
+    if (list.length < 2) continue
+    const first = list[0].mesh
+    const g = mergeSources(list, false, cell > 0) // hanya dunia luar berpetak; di dalam rumah benda kecil tetap berbayang
+    g.computeBoundingSphere()
+    const out = new THREE.Mesh(g, mergedMaterial(first.material as THREE.Material))
+    out.name = 'baked'
+    const cast = g.userData.cast as number
+    out.castShadow = first.castShadow && cast > 0
+    if (cast < g.index!.count) {
+      out.onBeforeShadow = () => g.setDrawRange(0, cast)
+      out.onAfterShadow = () => g.setDrawRange(0, Infinity)
+    }
+    out.receiveShadow = receive || first.receiveShadow
+    out.renderOrder = first.renderOrder
+    out.raycast = () => {}
+    out.matrixAutoUpdate = false
+    made.push(out)
+    for (const s of list) {
+      hidden.push([s.mesh, s.mesh.matrixAutoUpdate])
+      s.mesh.visible = false
+      s.mesh.matrixAutoUpdate = false
+    }
+  }
+  for (const m of made) root.add(m)
+  if (import.meta.env.DEV) (window as unknown as { __baked?: THREE.Mesh[] }).__baked = [...((window as unknown as { __baked?: THREE.Mesh[] }).__baked ?? []), ...hidden.map((h) => h[0])]
+  return () => {
+    for (const m of made) {
+      root.remove(m)
+      m.geometry.dispose()
+    }
+    for (const [m, auto] of hidden) {
+      m.visible = true
+      m.matrixAutoUpdate = auto
+    }
+  }
+}
+
+/** satukan bagian-bagian satu model yang materialnya hanya beda warna (untuk di-instance sekaligus) */
+export function mergeParts<T extends { geometry: THREE.BufferGeometry; material: THREE.Material; matrix: THREE.Matrix4 }>(parts: T[]): { geometry: THREE.BufferGeometry; material: THREE.Material; matrix: THREE.Matrix4 }[] {
+  const groups = new Map<string, Src[]>()
+  for (const p of parts) {
+    const k = matKey(p.material)
+    let list = groups.get(k)
+    if (!list) groups.set(k, (list = []))
+    list.push({ mesh: new THREE.Mesh(p.geometry, p.material), at: p.matrix, bone: 0 })
+  }
+  return [...groups.values()].map((l) =>
+    l.length < 2 ? { geometry: l[0].mesh.geometry, material: l[0].mesh.material as THREE.Material, matrix: l[0].at } : { geometry: mergeSources(l, false), material: mergedMaterial(l[0].mesh.material as THREE.Material), matrix: new THREE.Matrix4() },
+  )
+}
+
+// ---------------------------------------------------------------------------
+const skins = new Map<unknown, THREE.BufferGeometry[]>()
+/**
+ * Ubah mesh-mesh di bawah sendi (grup) jadi SkinnedMesh di `root`. Sendi = induk tiap mesh.
+ * `key` = penanda bentuk (geometri hasil dipakai bersama antar-tokoh yang sama). `skip` = mesh yang
+ * tetap sendiri (wajah, kumis). Mengembalikan mesh baru & mesh asal.
+ */
+export function skinRigid(root: THREE.Object3D, key: unknown, bound: THREE.Sphere, skip: (m: THREE.Mesh) => boolean = () => false) {
+  const bones: THREE.Object3D[] = []
+  const groups = new Map<string, Src[]>()
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh || Array.isArray(mesh.material) || mesh.material.transparent || skip(mesh)) return
+    const b = mesh.parent!
+    if (!bones.includes(b)) bones.push(b)
+    mesh.updateMatrix()
+    const k = matKey(mesh.material)
+    let list = groups.get(k)
+    if (!list) groups.set(k, (list = []))
+    list.push({ mesh, at: mesh.matrix.clone(), bone: bones.indexOf(b) })
+  })
+  let geos = skins.get(key)
+  if (!geos) {
+    geos = [...groups.values()].map((l) => mergeSources(l, true))
+    skins.set(key, geos)
+  }
+  // verteks disimpan dalam ruang sendi masing-masing → matriks balik tulang = identitas
+  const skeleton = new THREE.Skeleton(
+    bones as THREE.Bone[],
+    bones.map(() => new THREE.Matrix4()),
+  )
+  const box = new THREE.Box3().setFromCenterAndSize(bound.center, new THREE.Vector3(1, 1, 1).multiplyScalar(bound.radius * 2))
+  const sources: THREE.Mesh[] = []
+  const meshes = [...groups.values()].map((list, i) => {
+    const m = list[0].mesh.material as THREE.Material
+    const out = new THREE.SkinnedMesh(geos[i], mergedMaterial(m))
+    out.bind(skeleton, new THREE.Matrix4())
+    out.boundingSphere = bound.clone()
+    out.boundingBox = box.clone()
+    out.castShadow = list.some((s) => s.mesh.castShadow)
+    out.receiveShadow = list.some((s) => s.mesh.receiveShadow)
+    out.raycast = () => {} // ketukan tetap mengenai mesh asal (tersembunyi), tanpa menghitung kulit di CPU
+    out.matrixAutoUpdate = false
+    for (const s of list) sources.push(s.mesh)
+    return out
+  })
+  return { meshes, sources, dispose: () => skeleton.dispose() }
+}

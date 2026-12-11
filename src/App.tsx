@@ -23,11 +23,13 @@ import Arcade from './apps/Arcade'
 import Photobooth from './apps/Photobooth'
 import Desktop from './apps/Desktop'
 import { useNear, LAYOUT, type SpotId } from './world/layout'
-import { chapter, finishBakery, finishFishing, interact, spotLabel, spotLive, startFinale } from './world/actions'
+import { chapter, finishBakery, finishFishing, finishOrder, interact, spotLabel, spotLive, startFinale } from './world/actions'
 import { HEARTS, TOYS, toysGot } from './world/layout'
 import Florist from './apps/Florist'
 import Fishing from './apps/Fishing'
 import Bakery from './apps/Bakery'
+import { EndlessHud, useEndlessClock } from './ui/EndlessHud'
+import { openJournal } from './ui/journalTab'
 import SolvedCard from './ui/SolvedCard'
 import CatMenu from './ui/CatMenu'
 import Journal from './apps/Journal'
@@ -37,8 +39,11 @@ import { say, useDialog } from './dialog'
 import { finaleStep, input, PROLOGUE_SECONDS, useFinale, usePrologue, useTheater } from './theater'
 import { STICKERS } from './stickers'
 import { CH_INFO, cancelChallenge, useCh } from './world/chState'
-import { gameNow } from './settings'
+import { justLoaded } from './cloud'
+import { stash } from './save'
+import { gameNow, setPaused, usePause } from './settings'
 import GiftIntro from './ui/GiftIntro'
+import { CloudAsk } from './ui/SavePanel'
 import DevSkip from './ui/DevSkip' // DEV: hapus bersama ui/DevSkip.tsx
 import { Compass, MusicButton, PauseButton, PauseMenu, Tutorial, useGlobalKeys } from './ui/GameUi'
 
@@ -122,8 +127,10 @@ function Title({ fromGift = false }: { fromGift?: boolean }) {
               onClick={() => {
                 sfx('fx_page_flip', 0.5)
                 if (!progress) go('intro')
-                else if (sureAt.current && Date.now() - sureAt.current < 5000) g.restart()
-                else {
+                else if (sureAt.current && Date.now() - sureAt.current < 5000) {
+                  stash() // cadangan otomatis: bisa dikembalikan dari Pengaturan › Impor
+                  g.restart()
+                } else {
                   sureAt.current = Date.now()
                   setSure(true)
                   setTimeout(() => setSure(false), 5000)
@@ -155,6 +162,18 @@ function Title({ fromGift = false }: { fromGift?: boolean }) {
           </motion.nav>
         )}
       </AnimatePresence>
+      {menu && (
+        <button
+          className="title-save"
+          data-sfx="open"
+          onClick={() => {
+            setPaused(true)
+            usePause.setState({ page: 'settings' })
+          }}
+        >
+          <Icon name={progress ? 'gear' : 'upload'} size={20} /> {progress ? 'pengaturan & simpanan' : 'punya simpanan? pulihkan'}
+        </button>
+      )}
       <small className="title-credit">{TITLE.credit}</small>
     </motion.div>
   )
@@ -630,6 +649,7 @@ function Overlays() {
       {overlay === 'florist' && (
         <RetroWindow key="florist" title="Toko Bunga Bu Melati" onClose={close} className="app-florist">
           <Florist
+            onOrder={(stars) => finishOrder('melati', stars)}
             onDone={() => {
               close()
               const g = useGame.getState()
@@ -684,8 +704,13 @@ export default function App() {
   const showWorld = WORLD_PHASES.includes(phase)
 
   useGlobalKeys()
+  useEndlessClock()
   // pesan singkat tidak ikut terbawa ke layar / langkah berikutnya
   useEffect(() => clearToast(), [phase, overlay])
+  // simpanan cloud baru saja dipasang: kabari setelah kado pembuka selesai
+  useEffect(() => {
+    if (gift === 'off' && justLoaded()) toast('progres terbaru dari cloud sudah dimuat ♥')
+  }, [gift])
 
   useEffect(() => {
     if (phase !== 'opening') return
@@ -794,10 +819,12 @@ export default function App() {
       {(phase === 'world' || phase === 'interior') && hasWebGL && !overlay && !finale && <Compass high={phase === 'interior'} />}
       {hasWebGL && <Tutorial />}
       <PauseMenu />
+      <CloudAsk hold={gift !== 'off' || !!overlay || finale} />
       {phase === 'world' && hasWebGL && <HeartCount />}
       {(phase === 'world' || phase === 'interior') && !finale && <JournalButton />}
       {(phase === 'world' || phase === 'interior') && hasWebGL && !overlay && !finale && <JumpButton />}
       {phase === 'world' && <ErrandChip />}
+      {phase === 'world' && !overlay && !finale && <EndlessHud />}
       <ItemBanner />
       {(phase === 'world' || phase === 'interior') && !overlay && !finale && <CatMenu />}
       {(phase === 'world' || phase === 'interior') && <Dialog />}
@@ -894,12 +921,11 @@ function ErrandChip() {
 }
 
 function JournalButton() {
-  const show = useGame((s) => s.show)
   const overlay = useGame((s) => s.overlay)
   const talk = useDialog((s) => s.lines.length > 0)
   if (overlay || talk) return null
   return (
-    <button className="journal-btn" data-sfx="open" onClick={() => show('journal')} aria-label="buka jurnal">
+    <button className="journal-btn" data-sfx="open" onClick={() => openJournal('cerita')} aria-label="buka jurnal">
       <Icon name="journal" size={20} /> <span>jurnal</span>
     </button>
   )

@@ -67,7 +67,7 @@ void main() {
   col = mix(col, uTop, smoothstep(0.16, 0.7, h));
   col = mix(col, uBelow, smoothstep(0.0, -0.12, h));
   float s = max(dot(d, uSunDir), 0.0);
-  col += uSunCol * (pow(s, 900.0) * 1.4 + pow(s, 40.0) * 0.28 + pow(s, 5.0) * 0.12);
+  col += uSunCol * (pow(s, 900.0) * 1.4 + pow(s, 40.0) * 0.14 + pow(s, 5.0) * 0.03);
   // butir halus supaya gradasi tidak berpita
   float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
   col += (n - 0.5) / 255.0;
@@ -99,10 +99,11 @@ function SkyDome() {
   useFrame(({ camera }) => {
     const v = daytime.v
     const u = mat.uniforms
-    u.uTop.value.copy(mix3('#5fb3dc', '#8f86c9', '#141a45', v))
-    u.uMid.value.copy(mix3('#9fd5ea', '#ff9aa9', '#2b3266', v))
-    u.uHorizon.value.copy(mix3('#fff3d6', '#ffb38a', '#40447e', v))
-    u.uBelow.value.copy(mix3('#dcecdc', '#f3b096', '#28305e', v))
+    // cel: siang biru cerah jenuh di atas → biru muda bersih di cakrawala (bukan krem pucat)
+    u.uTop.value.copy(mix3('#4aa6ec', '#8f86c9', '#141a45', v))
+    u.uMid.value.copy(mix3('#8fd0f4', '#ff9aa9', '#2b3266', v))
+    u.uHorizon.value.copy(mix3('#c9ebfb', '#ffb38a', '#40447e', v))
+    u.uBelow.value.copy(mix3('#d6ecfb', '#f3b096', '#28305e', v))
     u.uSunCol.value.copy(mix3('#fff0c8', '#ff9a5c', '#9fb4ff', v))
     // matahari turun ke cakrawala saat senja, bulan tinggi saat malam
     SUN_DIR.set(0.55, v <= 1 ? 0.42 - v * 0.34 : 0.08 + (v - 1) * 0.5, 0.6 - Math.max(0, v - 1) * 1.4).normalize()
@@ -137,7 +138,8 @@ export function waterCanvas() {
   const c = document.createElement('canvas')
   c.width = c.height = 128
   const x = c.getContext('2d')!
-  x.fillStyle = '#6fc6e0'
+  // cel: biru laut cerah jenuh + riak putih/biru muda bertepi jelas
+  x.fillStyle = '#55b6ea'
   x.fillRect(0, 0, 128, 128)
   let s = 5
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
@@ -145,7 +147,7 @@ export function waterCanvas() {
     const px = r() * 128
     const py = r() * 128
     const w = 6 + r() * 14
-    x.strokeStyle = r() < 0.7 ? 'rgba(160,226,240,.75)' : 'rgba(255,255,255,.7)'
+    x.strokeStyle = r() < 0.7 ? 'rgba(134,212,246,.9)' : 'rgba(255,255,255,.8)'
     x.lineWidth = 1.6
     for (const ox of [0, 128, -128])
       for (const oy of [0, 128, -128]) {
@@ -175,7 +177,8 @@ export function Sea() {
   })
   return (
     <mesh material={mat} rotation={[-Math.PI / 2, 0, 0]} position={[11, -1.15, 0]} renderOrder={-2}>
-      <planeGeometry args={[420, 420, 110, 110]} />
+      {/* datar (lengkungan dunia mati): tidak perlu 24 ribu segitiga */}
+      <planeGeometry args={[420, 420, 8, 8]} />
     </mesh>
   )
 }
@@ -199,27 +202,18 @@ function cloudCanvas(seed: number) {
     const py = 200 - mound * 70 - rad * 0.35 + (r() - 0.5) * 14
     puffs.push([px, py, rad])
   }
-  // lapisan bayangan dulu (bawah), lalu sisi terang di atas
-  for (const [px, py, rad] of puffs) {
-    const g = x.createRadialGradient(px, py + rad * 0.25, rad * 0.2, px, py, rad)
-    g.addColorStop(0, 'rgba(196,210,236,1)')
-    g.addColorStop(0.85, 'rgba(184,200,230,0.95)')
-    g.addColorStop(1, 'rgba(184,200,230,0)')
-    x.fillStyle = g
+  // cel: siluet putih utuh, lalu sisi bawahnya diarsir SATU warna biru muda bertepi jelas
+  // (dulu tiap gumpalan punya bayangan sendiri → terlihat seperti gelembung bertumpuk)
+  const disc = (px: number, py: number, rad: number) => {
     x.beginPath()
     x.arc(px, py, rad, 0, Math.PI * 2)
     x.fill()
   }
-  for (const [px, py, rad] of puffs) {
-    const g = x.createRadialGradient(px - rad * 0.2, py - rad * 0.35, rad * 0.05, px, py - rad * 0.1, rad * 0.92)
-    g.addColorStop(0, 'rgba(255,255,255,1)')
-    g.addColorStop(0.55, 'rgba(255,252,246,0.92)')
-    g.addColorStop(1, 'rgba(255,250,240,0)')
-    x.fillStyle = g
-    x.beginPath()
-    x.arc(px, py - rad * 0.12, rad * 0.9, 0, Math.PI * 2)
-    x.fill()
-  }
+  x.fillStyle = '#c3dcf5'
+  for (const [px, py, rad] of puffs) disc(px, py, rad)
+  x.globalCompositeOperation = 'source-atop'
+  x.fillStyle = '#ffffff'
+  for (const [px, py, rad] of puffs) disc(px - rad * 0.1, py - rad * 0.3, rad * 0.98)
   // dasar awan rata & lembut
   x.globalCompositeOperation = 'destination-out'
   const f = x.createLinearGradient(0, 196, 0, 236)
@@ -267,7 +261,7 @@ export function Clouds() {
   return (
     <group ref={ref}>
       {CLOUDS.map(([a, d, h, w], i) => (
-        <sprite key={i} material={mats[i % 3]} position={[Math.cos(a) * d, h * 0.5 + 3, Math.sin(a) * d]} scale={[w * 1.35, w * 0.68, 1]} renderOrder={-9} />
+        <sprite key={i} material={mats[i % 3]} position={[Math.cos(a) * d, h * 0.5 + 3, Math.sin(a) * d]} scale={[w * 0.95, w * 0.48, 1]} renderOrder={-9} />
       ))}
     </group>
   )

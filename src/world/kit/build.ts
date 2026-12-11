@@ -6,6 +6,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 // (satu draw call per material per bangunan). UV dihitung di ruang lokal tiap potongan
 // (1 ulangan tekstur ≈ `tile` meter), sehingga tekstur tidak melar di bentuk apa pun.
 
+/** jari-jari (m) potongan terkecil yang bayangannya masih terbaca di peta bayangan (1 texel ≈ 1,4–2,7 cm) */
+export const CAST_MIN = 0.2
+
 export interface Place {
   x?: number
   y?: number
@@ -113,7 +116,14 @@ export class Kit {
   }
   merged() {
     const out: { key: string; geo: THREE.BufferGeometry }[] = []
-    for (const [key, list] of this.parts) {
+    for (const [key, raw] of this.parts) {
+      // potongan besar lebih dulu: hanya awal geometri (userData.cast verteks) yang membuat bayangan (batch.ts)
+      const big = (g: THREE.BufferGeometry) => {
+        g.computeBoundingSphere()
+        return g.boundingSphere!.radius >= CAST_MIN
+      }
+      const casts = raw.filter(big)
+      const list = [...casts, ...raw.filter((g) => !casts.includes(g))]
       const norm = list.map((g) => {
         const n = g.index ? g.toNonIndexed() : g
         for (const a of Object.keys(n.attributes)) if (a !== 'position' && a !== 'normal' && a !== 'uv') n.deleteAttribute(a)
@@ -123,6 +133,7 @@ export class Kit {
       const geo = mergeGeometries(norm)
       if (!geo) continue
       geo.computeBoundingSphere()
+      geo.userData.cast = norm.slice(0, casts.length).reduce((s, g) => s + g.attributes.position.count, 0)
       out.push({ key, geo })
     }
     return out

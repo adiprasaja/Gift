@@ -1,12 +1,13 @@
 import { useFrame } from '@react-three/fiber'
-import { forwardRef, useMemo, useRef } from 'react'
+import { forwardRef, useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Build, Look, Rig } from '../content'
 import { useDialog, voice, type Emotion } from '../dialog'
-import { faceTextures, type Expr } from './dollArt'
+import { faceTextures, HAIR_BASE, hairTexture, laceTexture, pleatTexture, type Expr } from './dollArt'
 import { LITE } from './quality'
-import { cuttable, toon, toonClean, toonSoft } from './toon'
+import { LIVE, skinRigid } from './batch'
+import { toon, toonClean, toonSoft } from './toon'
 
 // Boneka bergaya film animasi, dibuat seluruhnya dari kode (desain original):
 // kerangka bersendi (grup, tanpa skinning) + bentuk lathe yang lembut, rambut bergumpal seperti
@@ -21,9 +22,13 @@ const blobTex = (() => {
     const c = document.createElement('canvas')
     c.width = c.height = 64
     const x = c.getContext('2d')!
-    const g = x.createRadialGradient(32, 32, 4, 32, 32, 32)
-    g.addColorStop(0, 'rgba(60,70,40,0.26)')
-    g.addColorStop(1, 'rgba(40,60,30,0)')
+    // bayangan kontak: inti pekat tepat di bawah kaki, memudar lembut (dulu terlalu tipis → tokoh seperti melayang).
+    // Warna ungu-cokelat tua (bukan hitam) supaya menyatu dengan bayangan toon bernada dingin.
+    const g = x.createRadialGradient(32, 32, 2, 32, 32, 32)
+    g.addColorStop(0, 'rgba(42,30,52,0.62)')
+    g.addColorStop(0.35, 'rgba(42,30,52,0.42)')
+    g.addColorStop(0.7, 'rgba(42,30,52,0.12)')
+    g.addColorStop(1, 'rgba(42,30,52,0)')
     x.fillStyle = g
     x.fillRect(0, 0, 64, 64)
     t = new THREE.CanvasTexture(c)
@@ -40,21 +45,13 @@ export function Blob({ size = 0.75 }: { size?: number }) {
   )
 }
 
-// garis tepi kartun (inverted hull) untuk mesh biasa: sisi belakang sedikit diperbesar, warna gelap
-const inkCache = new Map<string, THREE.MeshBasicMaterial>()
-export function ink(hex = '#3b2a3a') {
-  let m = inkCache.get(hex)
-  if (!m) inkCache.set(hex, (m = cuttable(new THREE.MeshBasicMaterial({ color: hex, side: THREE.BackSide }))))
-  return m
-}
-
 // garis tepi boneka: verteks didorong sepanjang normal (tebal sama di semua bentuk), cokelat tua lembut
 let outlineMat: THREE.MeshBasicMaterial | null = null
-function outline() {
+export function outline() {
   if (outlineMat) return outlineMat
-  const m = new THREE.MeshBasicMaterial({ color: '#4a3228', side: THREE.BackSide })
+  const m = new THREE.MeshBasicMaterial({ color: '#3d231c', side: THREE.BackSide })
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = vec3( position ) + normalize( normal ) * 0.0085;')
+    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = vec3( position ) + normalize( normal ) * 0.011;')
   }
   m.customProgramCacheKey = () => 'dollInk'
   outlineMat = m
@@ -74,6 +71,26 @@ function cloth(hex: string) {
 }
 function clothDouble(hex: string) {
   return toonClean(hex, { side: THREE.DoubleSide })
+}
+// renda: tekstur bergelombang, tepinya dipotong alpha
+let laceMat: THREE.MeshToonMaterial | null = null
+function laceMaterial() {
+  if (laceMat) return laceMat
+  laceMat = toonClean('#fffafb', { side: THREE.DoubleSide, map: laceTexture() }).clone()
+  laceMat.alphaTest = 0.5
+  return laceMat
+}
+// rambut hero bertekstur helai + kilau
+function hairMaterial(hex: string, k = 1) {
+  const c = new THREE.Color(hex).multiplyScalar(k / Math.pow(HAIR_BASE, 2.2))
+  return toonClean('#' + c.getHexString(), { map: hairTexture() })
+}
+// pita renda berkeliling: profil [jari-jari, tinggi] bawah → atas, n gelombang
+function laceBand(ctrl: [number, number][], n: number, seg: number) {
+  const g = new THREE.LatheGeometry(ctrl.map(([r, y]) => V2(r, y)), seg)
+  const uv = g.attributes.uv as THREE.BufferAttribute
+  for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * n)
+  return g
 }
 function toon2(hex: string) {
   return toonClean(hex, { side: THREE.DoubleSide })
@@ -100,14 +117,14 @@ function taper(r0: number, r1: number, len: number, seg = 14) {
 }
 
 // profil lathe halus dari titik-titik kontrol [jari-jari, tinggi] (bawah -> atas), kedua ujung tertutup
-function lathe(ctrl: [number, number][], seg = 20, closeBottom = true, closeTop = true) {
+function lathe(ctrl: [number, number][], seg = 20, closeBottom = true, closeTop = true, div = 3) {
   // urutan bawah -> atas supaya normal menghadap keluar
   if (ctrl[0][1] > ctrl[ctrl.length - 1][1]) {
     ctrl = [...ctrl].reverse()
     ;[closeBottom, closeTop] = [closeTop, closeBottom]
   }
   const curve = new THREE.SplineCurve(ctrl.map(([r, y]) => new THREE.Vector2(r, y)))
-  const pts = curve.getPoints(ctrl.length * 5).map((p) => V2(p.x, p.y))
+  const pts = curve.getPoints(ctrl.length * div).map((p) => V2(p.x, p.y))
   if (closeBottom) pts.unshift(V2(0, ctrl[0][1]))
   if (closeTop) pts.push(V2(0, ctrl[ctrl.length - 1][1]))
   return new THREE.LatheGeometry(pts, seg)
@@ -156,7 +173,7 @@ const dirOn = (az: number, th: number) => new THREE.Vector3(Math.sin(th) * Math.
 const clumpHi = new THREE.SphereGeometry(1, 18, 16)
 const clumpLo = new THREE.SphereGeometry(1, 11, 9)
 let clumpBase = clumpHi
-function clump(az: number, th: number, len: number, wid: number, thick: number, out = 0.06, twist = 0, wave = 0) {
+function clump(az: number, th: number, len: number, wid: number, thick: number, out = 0.06, twist = 0, wave = 0, tip = 0.75) {
   const n = dirOn(az, th).normalize()
   const down = new THREE.Vector3(0, -1, 0)
   let t = down.clone().sub(n.clone().multiplyScalar(down.dot(n)))
@@ -170,7 +187,7 @@ function clump(az: number, th: number, len: number, wid: number, thick: number, 
   const g = clumpBase.clone()
   // ujung meruncing ke bawah (tetes air)
   deform(g, (v) => {
-    const f = v.y < 0 ? 1 - 0.75 * Math.pow(-v.y, 1.3) : 1
+    const f = v.y < 0 ? 1 - tip * Math.pow(-v.y, 1.3) : 1
     v.set(v.x * f, v.y, v.z * f)
   })
   g.scale(wid, len / 2, thick)
@@ -181,6 +198,76 @@ function clump(az: number, th: number, len: number, wid: number, thick: number, 
   const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis)
   g.applyMatrix4(m)
   g.translate(n.x * 1.0, n.y * 1.0, n.z * 1.0)
+  return g
+}
+
+// Rambut hero (iter5): satu cangkang tertutup yang mulus, bukan tumpukan gumpalan. Tiap helai besar hanyalah
+// gelombang lembut di permukaan yang sama, jadi poni mengilap rata dan ujungnya membulat rapi (konsep #3).
+//  edges = batas antar-helai (az), tips = tinggi ujung tiap helai, prof = profil [jari-jari, tinggi] dari
+//  ubun-ubun ke bawah. Satuan = jari-jari kepala, titik asal = pusat kepala.
+function hairShell(o: { edges: number[]; tips: number[]; prof: [number, number][]; notch: number; bulge: number; thick: number; seg: number; rows: number; zk: number; pow: number; sink?: number; tuck?: number }) {
+  const curve = new THREE.SplineCurve(o.prof.map(([r, y]) => new THREE.Vector2(r, y)))
+  const table = curve.getPoints(80)
+  // posisi di profil (0..80) saat tingginya = y
+  const find = (y: number) => {
+    for (let i = 1; i < table.length; i++) if (table[i].y <= y) return i - 1 + (table[i - 1].y - y) / Math.max(1e-5, table[i - 1].y - table[i].y)
+    return table.length - 1
+  }
+  const L = o.tips.length
+  const cols = L * o.seg + 1
+  const W = o.rows + 1
+  const outer: number[] = []
+  const inner: number[] = []
+  const uv: number[] = []
+  for (let i = 0; i < cols; i++) {
+    const l = Math.min(L - 1, Math.floor(i / o.seg))
+    const u = ((i - l * o.seg) / o.seg) * 2 - 1
+    const az = THREE.MathUtils.lerp(o.edges[l], o.edges[l + 1], (u + 1) / 2)
+    const nb = o.tips[u < 0 ? Math.max(0, l - 1) : Math.min(L - 1, l + 1)]
+    const sideY = Math.max(o.tips[l], nb) + o.notch
+    const hem = THREE.MathUtils.lerp(o.tips[l], sideY, Math.pow(Math.abs(u), o.pow))
+    // sisi poni menyelam ke bawah tirai bob, jadi tidak ada tepi (garis) melintang di samping kepala
+    const under = o.sink ? 1 - o.sink * THREE.MathUtils.smoothstep(Math.abs(az), Math.abs(o.edges[L]) - 0.42, Math.abs(o.edges[L])) : 1
+    const end = find(hem)
+    for (let j = 0; j < W; j++) {
+      const t = j / o.rows
+      const at = end * t
+      const k = Math.min(table.length - 2, Math.floor(at))
+      const r0 = THREE.MathUtils.lerp(table[k].x, table[k + 1].x, at - k) * under
+      const y = THREE.MathUtils.lerp(table[k].y, table[k + 1].y, at - k) * (j < o.rows ? under : 1)
+      // tepi depan tirai bob menyelip ke bawah poni di ubun-ubun
+      const tuck = o.tuck ? 1 - o.tuck * (1 - THREE.MathUtils.smoothstep(Math.min(i, cols - 1 - i) / o.seg, 0, 1.2)) * (1 - THREE.MathUtils.smoothstep(t, 0.4, 0.62)) : 1
+      const wave = o.bulge * (1 - Math.pow(Math.abs(u), 3) * 1.6) * THREE.MathUtils.smoothstep(t, 0.18, 0.75)
+      const r = (r0 + wave) * tuck
+      const ri = Math.max(0, r0 - o.thick * (1 - 0.35 * t)) * tuck
+      outer.push(Math.sin(az) * r, y * tuck, Math.cos(az) * r * o.zk)
+      inner.push(Math.sin(az) * ri, y + (j === 0 ? -o.thick : o.thick * 0.3 * t), Math.cos(az) * ri * o.zk)
+      uv.push((l + (u + 1) / 2) / 4, (y + 1.2) / 2.4)
+    }
+  }
+  const N = cols * W
+  const idx: number[] = []
+  const quad = (a: number, b: number, d: number, e: number) => idx.push(a, d, b, b, d, e) // a kiri-atas, b kanan-atas, d kiri-bawah, e kanan-bawah (dilihat dari luar)
+  for (let i = 0; i < cols - 1; i++) {
+    for (let j = 0; j < o.rows; j++) {
+      const a = i * W + j
+      quad(a, a + W, a + 1, a + W + 1)
+      quad(N + a + W, N + a, N + a + W + 1, N + a + 1)
+    }
+    const h = i * W + o.rows
+    quad(h, h + W, N + h, N + h + W) // bibir bawah
+  }
+  // sisi kiri & kanan
+  for (let j = 0; j < o.rows; j++) {
+    quad(N + j, j, N + j + 1, j + 1)
+    const e = (cols - 1) * W + j
+    quad(e, N + e, e + 1, N + e + 1)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute([...outer, ...inner], 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([...uv, ...uv], 2))
+  g.setIndex(idx)
+  g.computeVertexNormals()
   return g
 }
 
@@ -208,7 +295,7 @@ const BODY: Record<Build, Body> = {
   elder: { head: 0.2, chest: 0.124, waist: 0.128, pelvis: 0.122, arm: 0.041, leg: 0.05, legLen: 0.2, torso: 0.18, hunch: 0.17 },
 }
 
-type Mat = 'skirt' | 'frill' | 'hairL' | 'gem' | 'pearl' | 'bodice' | 'skin' | 'hair' | 'hairD' | 'top' | 'bottom' | 'shoes' | 'accent' | 'white' | 'apron' | 'hat' | 'hatBand' | 'beard'
+type Mat = 'lace' | 'skirt' | 'frill' | 'gem' | 'pearl' | 'bodice' | 'skin' | 'hair' | 'hairD' | 'top' | 'bottom' | 'shoes' | 'accent' | 'white' | 'apron' | 'hat' | 'hatBand' | 'beard'
 interface Part {
   g: THREE.BufferGeometry
   m: Mat
@@ -242,7 +329,7 @@ function plan(look: Look, rig: Rig): Plan {
   // warga: geometri lebih ringan (tokoh utama tetap halus karena sering dilihat dari dekat)
   const hero = !!rig.hero
   clumpBase = hero ? clumpHi : clumpLo
-  const HS = hero ? [48, 36] : [32, 24]
+  const HS = hero ? [36, 26] : [26, 18]
   const rH = B.head * H // jari-jari kepala
   const ankle = 0.045 * H
   const legLen = B.legLen * H
@@ -268,38 +355,34 @@ function plan(look: Look, rig: Rig): Plan {
   if (look.dress && princess) {
     // gaun putri: lonceng sampai mata kaki, berlipat lembut, dua lapis tule di bawah
     const floor = hipY - ankle * 0.7
-    const gown = lathe([[rW * 1.02, W0 + 0.03 * H], [rW * 1.14, W0], [rP * 1.35, -0.04 * H], [rP * 1.75, -floor * 0.55], [rP * 2.05, -floor + 0.03 * H], [rP * 2.1, -floor]], 56, false, false)
-    deform(gown, (v) => {
-      const t = THREE.MathUtils.clamp(-v.y / floor, 0, 1)
+    const gown = lathe([[rW * 1.02, W0 + 0.03 * H], [rW * 1.14, W0], [rP * 1.35, -0.04 * H], [rP * 1.75, -floor * 0.55], [rP * 2.05, -floor + 0.03 * H], [rP * 2.1, -floor]], LITE ? 40 : 70, false, false, 3)
+    // lipatan kain dipakai bersama oleh rok & rendanya, jadi renda tidak pernah menembus lipatan
+    const fold = (v: THREE.Vector3) => {
+      const t = THREE.MathUtils.clamp(-v.y / floor, 0, 1.05)
       const a = Math.atan2(v.x, v.z)
-      const k = 1 + 0.06 * Math.sin(a * 10) * t * t
+      const k = 1 + 0.07 * (1 - 2 * Math.pow(Math.abs(Math.sin(a * 5 + 0.4)), 0.7)) * t
       v.x *= k
       v.z *= k
-    })
+    }
+    deform(gown, fold)
+    const guv = gown.attributes.uv as THREE.BufferAttribute
+    for (let i = 0; i < guv.count; i++) guv.setX(i, guv.getX(i) * 10) // satu ulangan = satu lipatan
     P.skirt.push({ g: flat(gown, 0.92), m: 'skirt', ink: true })
-    for (const [r0, r1, drop] of [[2.0, 2.32, 0.0], [1.9, 2.18, 0.03]] as const) {
-      const tulle = lathe([[rP * r0, -floor + 0.06 * H + drop * H], [rP * r1, -floor + 0.015 * H + drop * H], [rP * (r1 + 0.06), -floor - 0.008 * H + drop * H]], 72, false, false)
-      deform(tulle, (v) => {
-        const a = Math.atan2(v.x, v.z)
-        const k = 1 + 0.018 * Math.sin(a * 24)
+    // dua tingkat renda bergelombang di tepi bawah, satu garis renda tipis di tengah rok
+    for (const [y0, y1, r0, r1, n] of [
+      [-0.008, 0.05, 2.36, 2.08, 30],
+      [0.034, 0.092, 2.24, 1.97, 28],
+    ]) {
+      const ruffle = laceBand([[rP * r0, -floor + y0 * H], [rP * (r0 * 0.6 + r1 * 0.4), -floor + (y0 * 0.6 + y1 * 0.4) * H], [rP * r1, -floor + y1 * H]], n, LITE ? 60 : 120)
+      deform(ruffle, (v) => {
+        fold(v)
+        const t = THREE.MathUtils.clamp(((y1 - y0) * H - (v.y + floor - y0 * H)) / ((y1 - y0) * H), 0, 1)
+        const k = 1 + 0.02 * Math.sin(Math.atan2(v.x, v.z) * n) * t
         v.x *= k
         v.z *= k
       })
-      P.skirt.push({ g: flat(tulle, 0.92), m: 'frill', ink: drop === 0 })
+      P.skirt.push({ g: flat(ruffle, 0.92), m: 'lace' })
     }
-    // lapisan atas terbuka di depan, tepi lembut
-    const over = lathe([[rW * 1.08, W0 + 0.02 * H], [rP * 1.45, -0.03 * H], [rP * 1.8, -0.12 * H], [rP * 1.98, -0.2 * H]], 44, false, false)
-    const pos = over.attributes.position as THREE.BufferAttribute
-    for (let i = 0; i < pos.count; i++) {
-      const a = Math.atan2(pos.getX(i), pos.getZ(i))
-      const r = Math.hypot(pos.getX(i), pos.getZ(i))
-      const gap = 0.25 + 0.6 * THREE.MathUtils.clamp(-pos.getY(i) / (0.2 * H), 0, 1)
-      const na = Math.sign(a || 1) * (gap + (Math.abs(a) / Math.PI) * (Math.PI - gap))
-      const k = 1.03 + 0.04 * Math.sin(na * 9)
-      pos.setXYZ(i, Math.sin(na) * r * k, pos.getY(i), Math.cos(na) * r * k)
-    }
-    over.computeVertexNormals()
-    P.skirt.push({ g: flat(over, 0.92), m: 'bodice', ink: true })
     // pita pinggang + simpul besar di belakang
     const sash = new THREE.TorusGeometry(rW * 1.1, rW * 0.12, 8, 36)
     sash.rotateX(Math.PI / 2)
@@ -360,6 +443,8 @@ function plan(look: Look, rig: Rig): Plan {
       }
     })
     P.torso.push({ g: flat(bod, 0.86), m: 'bodice', ink: true })
+    const neckLace = laceBand([[rC * 1.1, T * 0.76], [rC * 0.98, T * 0.88], [rC * 0.5, T * 1.02]], 16, 64)
+    P.torso.push({ g: flat(neckLace, 0.9), m: 'lace' })
   }
   // leher pendek
   const neck = taper(rH * 0.26, rH * 0.28, neckLen + 0.02 * H, 12)
@@ -390,7 +475,10 @@ function plan(look: Look, rig: Rig): Plan {
     return g
   }
   const style = look.hairStyle
-  if (style !== 'chef' && style !== 'hijab') {
+  if (style === 'princess') {
+    // kulit kepala berambut di bawah cangkang (hanya mengintip di sela poni)
+    hair.push({ g: toHead(deform(new THREE.SphereGeometry(1.03, 24, 8, 0, Math.PI * 2, 0, 1.15), hs)), m: 'hair' })
+  } else if (style !== 'chef' && style !== 'hijab') {
     // tudung dasar: ubun-ubun sampai dahi, dan bagian belakang sampai tengkuk
     const capTop = deform(new THREE.SphereGeometry(1.06, 40, 18, 0, Math.PI * 2, 0, style === 'cap' ? 1.3 : 1.15), hs)
     hair.push({ g: toHead(capTop), m: 'hair', ink: true })
@@ -415,34 +503,42 @@ function plan(look: Look, rig: Rig): Plan {
       back.push({ g: toHead(clump(az, 1.2, 1.9 + (i % 2) * 0.2, 0.36, 0.2, 0.0)), m: i % 2 ? 'hairD' : 'hair', ink: true })
     }
   } else if (style === 'princess') {
-    // poni menyamping lembut dari belahan kiri: dahi tetap terlihat, ujung poni membulat
-    const bangs: [number, number, number, number][] = [
-      [-0.85, 0.72, 0.3, 0.15],
-      [-0.58, 0.6, 0.32, 0.35],
-      [-0.3, 0.5, 0.34, 0.5],
-      [-0.02, 0.42, 0.34, 0.55],
-      [0.26, 0.46, 0.33, 0.5],
-      [0.54, 0.56, 0.31, 0.4],
-      [0.82, 0.68, 0.29, 0.25],
-    ]
-    for (const [az, len, wid, tw] of bangs) hair.push({ g: toHead(clump(az, 0.86, len, wid, 0.095, 0.05, tw)), m: 'hair', ink: true })
-    // helai pembingkai wajah, bergelombang sampai bahu
-    for (const sd of [-1, 1]) {
-      hair.push({ g: toHead(clump(sd * 1.25, 1.0, 1.25, 0.22, 0.12, -0.3, 0, sd * 0.03)), m: 'hair', ink: true })
-      hair.push({ g: toHead(clump(sd * 1.6, 1.05, 1.45, 0.26, 0.14, -0.3, 0, -sd * 0.03)), m: 'hairD', ink: true })
-    }
-    // kilau rambut melingkar (ciri rambut halus berkilau)
-    const sheen = new THREE.TorusGeometry(Math.sin(0.62) * 1.075, 0.035, 6, 40, 2.3)
-    sheen.rotateZ(Math.PI / 2 - 1.15)
-    sheen.rotateX(Math.PI / 2)
-    sheen.translate(0, Math.cos(0.62) * 1.075, 0)
-    sheen.scale(1.03, 1, 1)
-    hair.push({ g: toHead(sheen), m: 'hairL' })
-    // rambut belakang panjang & tebal, ikal di ujung (bergoyang)
-    for (let i = 0; i < 9; i++) {
-      const az = Math.PI + (i - 4) * 0.19
-      back.push({ g: toHead(clump(az, 1.12, 2.3 + (i % 3) * 0.18, 0.4, 0.22, -0.12, 0, (i % 2 ? 1 : -1) * 0.04)), m: i % 2 ? 'hairD' : 'hair', ink: true })
-    }
+    // konsep #3: bob cokelat mengilap. Poni tujuh helai lebar yang menyibak ke pelipis, berhenti tepat di
+    // atas mata; tirai bob mulus mengelilingi kepala sampai bawah dagu, ujungnya membulat.
+    const bangs = hairShell({
+      edges: [-1.22, -0.9, -0.56, -0.22, 0.1, 0.44, 0.82, 1.22],
+      tips: [-0.42, 0.05, 0.2, 0.25, 0.2, 0.09, -0.4],
+      prof: [[0.02, 1.15], [0.42, 1.09], [0.8, 0.88], [1.04, 0.56], [1.14, 0.22], [1.15, -0.1], [1.13, -0.5]],
+      notch: 0.15,
+      bulge: 0.03,
+      thick: 0.07,
+      seg: LITE ? 4 : 6,
+      rows: LITE ? 8 : 10,
+      zk: 0.95,
+      pow: 1.7,
+      sink: 0.15,
+    })
+    hair.push({ g: toHead(bangs), m: 'hair', ink: true })
+    const n = 14
+    const a0 = 0.76
+    const edges = Array.from({ length: n + 1 }, (_, i) => a0 + (i / n) * (Math.PI * 2 - a0 * 2) + (i > 0 && i < n ? Math.sin(i * 2.3) * 0.045 : 0))
+    const tips = Array.from({ length: n }, (_, i) => -0.97 + Math.sin(i * 1.9 + 0.6) * 0.05 + (i === 0 || i === n - 1 ? 0.2 : 0))
+    const bob = hairShell({
+      edges,
+      tips,
+      prof: [[0.02, 1.12], [0.4, 1.06], [0.77, 0.85], [1.01, 0.52], [1.13, 0.14], [1.19, -0.25], [1.25, -0.58], [1.27, -0.85], [1.25, -1.06], [1.2, -1.2]],
+      notch: 0.17,
+      bulge: 0.035,
+      thick: 0.1,
+      seg: 4,
+      rows: LITE ? 8 : 10,
+      zk: 1.0,
+      pow: 1.7,
+      tuck: 0.17,
+    })
+    // bob berputar di pusat kepala (bandul): saat berayun tetap menutup ubun-ubun
+    bob.scale(rH, rH, rH)
+    back.push({ g: bob, m: 'hair', ink: true })
   } else if (style === 'short') {
     // acak-acakan: poni pendek & jumput ke segala arah
     const front: [number, number][] = [
@@ -539,32 +635,32 @@ function plan(look: Look, rig: Rig): Plan {
   }
   // tiara emas: pita melengkung di atas poni, lima puncak berujung mutiara, permata merah muda di tengah
   if (acc.includes('tiara')) {
-    const th0 = 0.5
-    const band = new THREE.TorusGeometry(Math.sin(th0) * 1.07, 0.05, 8, 36, 1.9)
+    const tr = 0.83 // jari-jari & tinggi lingkar tiara di permukaan poni
+    const ty = 0.9
+    const band = new THREE.TorusGeometry(tr, 0.05, 6, 28, 1.9)
     band.rotateZ(Math.PI / 2 - 0.95)
     band.rotateX(Math.PI / 2)
-    band.translate(0, Math.cos(th0) * 1.07, 0)
+    band.translate(0, ty, 0)
     P.head.push({ g: toHead(band), m: 'accent', ink: true })
     for (let i = -2; i <= 2; i++) {
       const az = i * 0.4
-      const n = dirOn(az, th0).multiplyScalar(1.07)
-      const hgt = i === 0 ? 0.36 : Math.abs(i) === 1 ? 0.25 : 0.17
-      const spike = new THREE.ConeGeometry(0.075, hgt, 10)
+      const n = new THREE.Vector3(Math.sin(az) * tr, ty, Math.cos(az) * tr)
+      const hgt = i === 0 ? 0.36 : Math.abs(i) === 1 ? 0.27 : 0.2
+      const spike = new THREE.ConeGeometry(0.1, hgt, 8)
       spike.translate(0, hgt / 2, 0)
       // condong sedikit keluar mengikuti kepala
       spike.rotateX(0.35)
       spike.rotateY(az)
       spike.translate(n.x, n.y, n.z)
       P.head.push({ g: toHead(spike), m: 'accent', ink: true })
-      const tip = new THREE.SphereGeometry(i === 0 ? 0.075 : 0.055, 12, 10)
+      const tip = new THREE.SphereGeometry(i === 0 ? 0.095 : 0.072, 12, 10)
       const up = new THREE.Vector3(0, hgt + 0.02, 0).applyEuler(new THREE.Euler(0.35, az, 0, 'YXZ'))
       tip.translate(n.x + up.x, n.y + up.y, n.z + up.z)
       P.head.push({ g: toHead(tip), m: 'pearl' })
     }
-    const gem = new THREE.OctahedronGeometry(0.1, 1)
+    const gem = new THREE.OctahedronGeometry(0.125, 1)
     gem.scale(0.9, 1.2, 0.6)
-    const gn = dirOn(0, th0 + 0.02).multiplyScalar(1.13)
-    gem.translate(gn.x, gn.y + 0.05, gn.z)
+    gem.translate(0, ty + 0.09, tr + 0.07)
     P.head.push({ g: toHead(gem), m: 'gem' })
   }
   if (acc.includes('necklace')) {
@@ -584,7 +680,7 @@ function plan(look: Look, rig: Rig): Plan {
     const upper = taper(rA, rA * 0.92, ua, 14)
     P[sh].push({ g: upper, m: longSleeve ? 'top' : 'skin', ink: true })
     if (princess) {
-      const puff = deform(new THREE.SphereGeometry(rA * 1.85, 22, 16), (v) => {
+      const puff = deform(new THREE.SphereGeometry(rA * 1.85, 24, 10), (v) => {
         const a = Math.atan2(v.x, v.z)
         v.x *= 1 + 0.07 * Math.sin(a * 8)
         v.z *= 1 + 0.07 * Math.sin(a * 8)
@@ -592,10 +688,8 @@ function plan(look: Look, rig: Rig): Plan {
       puff.scale(1, 0.85, 1)
       puff.translate(0, -ua * 0.12, 0)
       P[sh].push({ g: puff, m: 'frill', ink: true })
-      const cuff = new THREE.TorusGeometry(rA * 1.12, rA * 0.2, 6, 18)
-      cuff.rotateX(Math.PI / 2)
-      cuff.translate(0, -ua * 0.42, 0)
-      P[sh].push({ g: cuff, m: 'accent' })
+      // ujung lengan: rumbai renda (dulu gelang emas)
+      P[sh].push({ g: laceBand([[rA * 1.75, -ua * 0.86], [rA * 1.4, -ua * 0.62], [rA * 1.2, -ua * 0.4]], 10, 40), m: 'lace' })
     } else if (!longSleeve) {
       // lengan baju pendek menggembung sedikit
       const sleeve = lathe([[rA * 1.25, 0.012 * H], [rA * 1.45, -ua * 0.1], [rA * 1.42, -ua * 0.38], [rA * 1.3, -ua * 0.46]], 14, true, false)
@@ -609,7 +703,7 @@ function plan(look: Look, rig: Rig): Plan {
     const fore = taper(rA * 0.92, rA * 0.82, fa, 14)
     P[el].push({ g: fore, m: longSleeve ? 'top' : 'skin', ink: true })
     // tangan bulat seperti sarung tangan + jempol
-    const hand = new THREE.SphereGeometry(rA * 1.28, 16, 12)
+    const hand = new THREE.SphereGeometry(rA * 1.28, 12, 9)
     hand.scale(0.95, 1.08, 0.8)
     hand.translate(0, -fa - rA * 0.95, 0)
     P[el].push({ g: hand, m: 'skin', ink: true })
@@ -629,7 +723,7 @@ function plan(look: Look, rig: Rig): Plan {
     }
     const shin = taper(rL * 0.92, rL * 0.82, sl, 14)
     P[kn].push({ g: shin, m: rig.shorts ? 'skin' : legBottom, ink: true })
-    const shoe = new THREE.SphereGeometry(1, 20, 14)
+    const shoe = new THREE.SphereGeometry(1, 14, 10)
     deform(shoe, (v) => {
       if (v.y < -0.2) v.y = -0.2 - (v.y + 0.2) * 0.25 // alas datar
     })
@@ -683,7 +777,7 @@ function plan(look: Look, rig: Rig): Plan {
       skirt: [0, 0, 0],
       torso: [0, W0, 0],
       head: [0, T + neckLen, 0],
-      hairBack: [0, 0, 0],
+      hairBack: [0, style === 'princess' ? rH * 0.95 : 0, 0],
       shL: [sx, T - 0.035 * H, 0],
       shR: [-sx, T - 0.035 * H, 0],
       elL: [0, -ua, 0],
@@ -761,17 +855,17 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
   // bangun hierarki sendi (geometri & material dipakai bersama antar-instance)
   const built = useMemo(() => {
     const mats: Record<Mat, THREE.Material> = {
-      skin: toonSoft(look.skin, rig.princess ? 0.18 : 0.08),
+      skin: toonSoft(look.skin, rig.princess ? 0.24 : 0.08),
       frill: clothDouble(look.top),
       bodice: clothDouble(look.bottom),
-      hairL: toonClean(shade(look.hair, 1.9)),
+      lace: laceMaterial(),
       gem: toon('#ff7aa2', { emissive: '#ff4f86' }),
       pearl: toonClean('#fff8f0'),
-      hair: toonClean(look.hair),
-      hairD: toonClean(shade(look.hair, 0.82)),
+      hair: rig.princess ? hairMaterial(look.hair) : toonClean(look.hair),
+      hairD: rig.princess ? hairMaterial(look.hair, 0.86) : toonClean(shade(look.hair, 0.82)),
       top: cloth(look.top),
       bottom: cloth(look.bottom),
-      skirt: clothDouble(look.bottom),
+      skirt: rig.princess ? toonClean(look.bottom, { side: THREE.DoubleSide, map: pleatTexture() }) : clothDouble(look.bottom),
       shoes: toonClean(look.shoes),
       accent: toon2(look.accent ?? '#f3eee4'),
       white: toonClean('#fbf7f0'),
@@ -836,8 +930,16 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
     const k = pl.H / Math.max(0.01, box.max.y - box.min.y)
     root.scale.setScalar(k)
     root.position.y = -box.min.y * k
-    return { root, J, faces, faceMat, handA, k }
+    // semua sendi digambar sebagai satu kulit per material (±45 mesh → ±6-8), gerak & bentuk sama persis
+    const skin = skinRigid(root, JSON.stringify([look, rig]), new THREE.Sphere(new THREE.Vector3(0, pl.H * 0.5, 0), pl.H * 0.95))
+    for (const m of skin.sources) {
+      if ((m.material as THREE.Material).side === THREE.BackSide) m.removeFromParent()
+      else m.visible = false
+    }
+    root.add(...skin.meshes)
+    return { root, J, faces, faceMat, handA, k, skin }
   }, [pl, look, rig])
+  useEffect(() => () => built.skin.dispose(), [built])
 
   const outer = useRef<THREE.Group>(null)
   const char = useRef<THREE.Group>(null)
@@ -846,10 +948,18 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
   const seed = useMemo(() => Math.random() * 3, [])
   const f = useRef({ yaw: 0, pitch: 0, tilt: 0, idleYaw: 0, idleAt: 4, happy: 0, w: 0, sit: 0, blink: 0, next: 1 + Math.random() * 3, expr: 'neutral' as Expr, sway: 0, swayV: 0, swayZ: 0, swayZV: 0, lastYaw: NaN, turn: 0, accel: 0, idle: 'none' as Idle, idleT0: 0, idleUntil: 2 + Math.random() * 4, g: 0, gk: 'none' as string })
 
-  useFrame(({ clock }, dtRaw) => {
+  useFrame(({ clock, camera }, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05)
     const t = clock.elapsedTime
     const F = f.current
+    // warga jauh: garis tepi (hull, ±separuh segitiganya) < 1 px dan bayangannya di luar kotak bayangan
+    if (!rig.hero && outer.current) {
+      const d = outer.current.getWorldPosition(tmpV).distanceTo(camera.position)
+      for (const m of built.skin.meshes) {
+        if ((m.material as THREE.Material).side === THREE.BackSide) m.visible = d < 13
+        else m.castShadow = d < 22
+      }
+    }
     const J = built.J
     const seated = typeof sit === 'function' ? sit() : !!sit
     const wGoal = seated ? 0 : speed ? THREE.MathUtils.clamp(speed(), 0, 1) : 0
@@ -1000,8 +1110,14 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
       elR = -0.3
       J.elR.rotation.set(-0.3, 0, -0.35 + Math.sin(t * 9) * 0.45)
     } else if (hold) {
-      shR = [-0.55 + s * 0.05 * w, 0, 0.22]
-      elR = -1.25
+      // kedua tangan memeluk buket di depan dada (saat berjalan tangan kiri ikut berayun)
+      shR = [-0.55 + s * 0.05 * w, 0, 0.3]
+      elR = -1.15
+      if (!mine && idle === 'none') {
+        const h = Math.max(0, 1 - w * 2)
+        shL = [THREE.MathUtils.lerp(shL[0], -0.55, h), 0, THREE.MathUtils.lerp(shL[2], -0.3, h)]
+        elL = THREE.MathUtils.lerp(elL, -1.15, h)
+      }
     }
     J.shL.rotation.set(...shL)
     J.shR.rotation.set(...shR)
@@ -1069,6 +1185,8 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
     if (wave || (emo === 'happy' && line && who && voice.who === who) || (rig.smiley && !speaking)) base = 'happy'
     else if (line && emo === 'curious') base = 'think'
     else if (line && emo === 'soft') base = 'soft'
+    // (tokoh utama: mata selalu terpejam tersenyum ⌒ ⌒ seperti konsep #3 — lihat drawPrincess di dollArt.ts;
+    // ekspresi lain hanya mengubah alis & mulut)
     let ex: Expr = base
     if (speaking && Math.abs(Math.sin(t * 13 + Math.sin(t * 5))) > 0.45) ex = 'talk'
     else if (F.blink > 0 && base !== 'happy') ex = 'blink'
@@ -1084,6 +1202,8 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
       tmpV.setFromMatrixPosition(built.handA.matrixWorld)
       char.current!.worldToLocal(tmpV)
       handPortal.current.position.copy(tmpV)
+      // buket digeser ke tengah dada, di bawah dagu (tidak menutupi wajah)
+      if (rig.princess && !wave) handPortal.current.position.set(tmpV.x * 0.12, tmpV.y - 0.07, tmpV.z + 0.05)
       // buket selalu tegak (bunga di atas, kertas di genggaman), hanya ikut condong sedikit saat berjalan
       handPortal.current.rotation.set(0.08 * w, 0, -0.05 + s * 0.04 * w)
     }
@@ -1099,6 +1219,7 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
       position={position}
       rotation={[0, rotation, 0]}
       scale={scale}
+      userData={LIVE}
     >
       <Blob size={0.62} />
       <group ref={char}>

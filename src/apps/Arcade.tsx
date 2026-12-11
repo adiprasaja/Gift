@@ -2,14 +2,22 @@ import { useEffect, useRef, useState } from 'react'
 import { ARCADE } from '../content'
 import { sfx } from '../sfx'
 import { setIntensity, snd } from '../audio'
-import { earn } from '../stickers'
+import { earn, earnExtra } from '../stickers'
+import { ensureDaily, progress } from '../daily'
+import { ARC0, useGame } from '../store'
 import { gameNow } from '../settings'
 
-// Tangkap Hati: geser keranjang, tangkap hati (+1) dan bintang (+3), hindari awan petir (-3).
+// Tangkap Hati: geser keranjang, tangkap hati (+1) dan bintang (+3), hindari awan petir (-1 nyawa).
 const W = 320
 const H = 440
-const BEST_KEY = 'opb-arcade-best'
-const BEST_COMBO_KEY = 'opb-arcade-combo'
+const GAME = 'tangkap'
+// Tanpa akhir: main sampai nyawa habis. Tiap ARCADE.seconds (30 detik) naik satu level: jatuhan lebih
+// cepat, lebih rapat, petir lebih sering. Petir = -1 nyawa; MISS_MAX hati beruntun terlewat = -1 nyawa.
+const LIVES = 3
+const MISS_MAX = 5
+const speedOf = (lv: number) => 1 + lv * 0.2 // tanpa batas atas: selalu ada titik menyerahnya
+const rateOf = (lv: number) => 1 + Math.min(12, lv) * 0.16
+const stormOf = (lv: number) => Math.min(0.34, 0.1 + lv * 0.025)
 
 type Kind = 'heart' | 'star' | 'storm'
 interface Drop {
@@ -74,12 +82,16 @@ export default function Arcade() {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [mode, setMode] = useState<'ready' | 'play' | 'over'>('ready')
   const [score, setScore] = useState(0)
-  const [left, setLeft] = useState(ARCADE.seconds)
+  const [lives, setLives] = useState(LIVES)
+  const [level, setLevel] = useState(1)
   const [combo, setCombo] = useState(0)
   const [maxCombo, setMaxCombo] = useState(0)
   const [fever, setFever] = useState(false)
   const [record, setRecord] = useState(false)
-  const [best, setBest] = useState(() => Number(localStorage.getItem(BEST_KEY) ?? 0))
+  const rec = useGame((g) => g.arcade[GAME] ?? ARC0)
+  const daily = useGame((g) => g.daily)
+  const mission = daily.ids.includes('arcade') ? daily : null
+  const missionDone = !!mission?.done.includes('arcade')
   const basket = useRef(W / 2)
   const keys = useRef({ l: false, r: false })
 
@@ -106,6 +118,35 @@ export default function Arcade() {
     let slowT = 0
     let squash = 0
     let feverSeen = false
+    let life = LIVES
+    let lv = 0
+    let missRow = 0
+    let ended = mode !== 'play'
+    // satu ronde dicatat tepat sekali: nyawa habis, atau jendela ditutup / diulang di tengah main
+    const record = () => {
+      if (ended) return false
+      ended = true
+      ensureDaily() // ronde yang melewati jam 00:00 dinilai dengan target hari yang baru
+      const g = useGame.getState()
+      const newRec = g.recordArcade(GAME, { score: s, combo: bestStreak, level: lv + 1 })
+      if (s >= 60) earn('arcade30')
+      if (lv + 1 >= 5) earnExtra('arc5')
+      if (g.daily.beat ? s > g.daily.beat : life <= 0) progress('arcade')
+      return newRec
+    }
+    const hurt = (x: number, y: number, txt: string) => {
+      life--
+      missRow = 0
+      streak = 0
+      flash = 0.3
+      shake = 0.3
+      setLives(life)
+      setCombo(0)
+      pops.push({ x, y, txt, life: 0.9, color: '#ff8a8a' })
+      snd.bad()
+    }
+    // hanya di mode dev: bot tes membaca keadaan & menggerakkan keranjang lewat pointer sungguhan
+    if (import.meta.env.DEV) Object.assign(window, { __arcade: { drops, state: () => ({ t, s, life, lv, missRow, streak, mode, speed: speedOf(lv) }), skip: (sec: number) => (t += sec) } })
     const pops: { x: number; y: number; txt: string; life: number; color: string }[] = []
     const stars = Array.from({ length: 30 }, (_, i) => [(i * 97) % W, (i * 53) % (H - 80), (i % 3) + 1])
     const mult = () => Math.min(5, 1 + Math.floor(streak / 4)) * (feverT > 0 ? 2 : 1)
@@ -120,7 +161,8 @@ export default function Arcade() {
     const frame = (now: number) => {
       const dt = Math.min((now - last) / 1000, 0.05)
       last = now
-      const playing = mode === 'play'
+      // setelah nyawa habis masih bisa ada beberapa frame sebelum layar hasil dipasang: jangan diproses lagi
+      const playing = mode === 'play' && !ended
       if (playing) {
         t += dt
         feverT = Math.max(0, feverT - dt)
@@ -130,18 +172,24 @@ export default function Arcade() {
         if (keys.current.r) basket.current += 340 * dt
         basket.current = Math.max(30, Math.min(W - 30, basket.current))
         spawn -= dt
-        // makin lama makin cepat & ramai; 10 detik terakhir petir lebih sering
-        const k = t / ARCADE.seconds
-        const speedUp = 1 + k * 1.1
+        // naik level tiap 30 detik
+        const now30 = Math.floor(t / ARCADE.seconds)
+        if (now30 > lv) {
+          lv = now30
+          setLevel(lv + 1)
+          pops.push({ x: W / 2, y: H / 2, txt: `LEVEL ${lv + 1}`, life: 1.4, color: '#b8f2c9' })
+          sfx('fx_chime', 0.5)
+        }
+        const speedUp = speedOf(lv)
         if (spawn <= 0) {
           const r = Math.random()
-          const stormP = 0.12 + (t > ARCADE.seconds - 10 ? 0.1 : 0)
+          const stormP = stormOf(lv)
           const d: Drop & { power?: Power } = { x: 20 + Math.random() * (W - 40), y: -20, v: (80 + Math.random() * 60) * speedUp, kind: 'heart', wob: Math.random() * 6 }
           if (feverT <= 0 && r < stormP) d.kind = 'storm'
           else if (r < stormP + 0.1) d.kind = 'star'
           else if (r < stormP + 0.135) d.power = (['magnet', 'slow', 'gold'] as Power[])[Math.floor(Math.random() * 3)]
           drops.push(d)
-          spawn = (feverT > 0 ? 0.28 : 0.48) / (1 + k * 0.9)
+          spawn = (feverT > 0 ? 0.28 : 0.48) / rateOf(lv)
         }
         const bx = basket.current
         for (let i = drops.length - 1; i >= 0; i--) {
@@ -157,19 +205,17 @@ export default function Arcade() {
               else if (d.power === 'slow') slowT = 5
               const g = d.power === 'gold' ? 10 * mult() : 0
               s += g
+              if (d.power === 'gold' && life < LIVES) setLives(++life)
               pops.push({ x: d.x, y: d.y - 10, txt: d.power === 'magnet' ? 'MAGNET!' : d.power === 'slow' ? 'PELAN…' : `+${g}`, life: 1, color: '#ffd166' })
               sparkle(d.x, d.y, '#ffd166', 16)
               sfx('fx_chime', 0.4)
             } else if (d.kind === 'storm') {
               s = Math.max(0, s - 3)
-              streak = 0
-              flash = 0.3
-              shake = 0.3
-              pops.push({ x: d.x, y: d.y - 10, txt: '-3 combo putus', life: 0.9, color: '#ff8a8a' })
               sfx('fx_paper_drop', 0.5)
-              snd.bad()
+              hurt(d.x, d.y - 10, '-1 nyawa')
             } else {
               streak++
+              missRow = 0
               bestStreak = Math.max(bestStreak, streak)
               const m = mult()
               const gain = (d.kind === 'heart' ? 1 : 3) * m
@@ -196,29 +242,22 @@ export default function Arcade() {
             drops.splice(i, 1)
           } else if (d.y > H + 20) {
             // hati jatuh terlewat: combo putus (petir & power-up tidak dihitung)
-            if (d.kind !== 'storm' && !d.power && streak > 0) {
+            if (d.kind !== 'storm' && !d.power) {
               streak = 0
               setCombo(0)
+              if (++missRow >= MISS_MAX) hurt(d.x, H - 70, `${MISS_MAX} terlewat, -1 nyawa`)
+              else if (missRow >= 2) pops.push({ x: Math.max(40, Math.min(W - 40, d.x)), y: H - 60, txt: `terlewat ${missRow}/${MISS_MAX}`, life: 0.7, color: '#ffd9a8' })
             }
             drops.splice(i, 1)
           }
         }
         setFever(feverT > 0)
         // musik makin ramai mengikuti combo, puncaknya saat fever
-        setIntensity(feverT > 0 ? 1 : Math.min(0.7, streak / 16 + t / ARCADE.seconds * 0.3))
-        const remain = Math.max(0, Math.ceil(ARCADE.seconds - t))
-        setLeft(remain)
-        if (t >= ARCADE.seconds) {
+        setIntensity(feverT > 0 ? 1 : Math.min(0.85, streak / 16 + lv * 0.1))
+        if (life <= 0) {
           setMode('over')
           setMaxCombo(bestStreak)
-          if (bestStreak > Number(localStorage.getItem(BEST_COMBO_KEY) ?? 0)) localStorage.setItem(BEST_COMBO_KEY, String(bestStreak))
-          const rec = s > Number(localStorage.getItem(BEST_KEY) ?? 0)
-          setRecord(rec)
-          if (rec) {
-            localStorage.setItem(BEST_KEY, String(s))
-            setBest(s)
-          }
-          if (s >= 60) earn('arcade30')
+          setRecord(record())
           sfx('fx_chime', 0.6)
         }
       }
@@ -293,7 +332,7 @@ export default function Arcade() {
         p.y -= 40 * dt
         c.globalAlpha = Math.max(0, Math.min(1, p.life / 0.6))
         c.fillStyle = p.color
-        c.font = p.txt === 'FEVER!' ? '700 40px "Pixelify Sans", monospace' : '700 16px "Pixelify Sans", monospace'
+        c.font = p.txt === 'FEVER!' || p.txt.startsWith('LEVEL') ? '700 40px "Pixelify Sans", monospace' : '700 16px "Pixelify Sans", monospace'
         c.textAlign = 'center'
         c.fillText(p.txt, p.x, p.y)
         c.globalAlpha = 1
@@ -312,7 +351,10 @@ export default function Arcade() {
       raf = requestAnimationFrame(frame)
     }
     raf = requestAnimationFrame(frame)
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      if (s > 0) record()
+    }
   }, [mode])
 
   useEffect(() => {
@@ -340,7 +382,8 @@ export default function Arcade() {
     setScore(0)
     setCombo(0)
     setFever(false)
-    setLeft(ARCADE.seconds)
+    setLives(LIVES)
+    setLevel(1)
     setMode('play')
     sfx('fx_pop', 0.5)
   }
@@ -349,11 +392,18 @@ export default function Arcade() {
   return (
     <div className="arcade">
       <div className="arcade-hud">
-        <span>♥ {score}</span>
+        <span>skor {score}</span>
         <span className={'arc-combo' + (combo >= 4 ? ' hot' : '') + (fever ? ' fever' : '')}>{fever ? 'FEVER ×' + mul : combo >= 4 ? `combo ${combo} ×${mul}` : `combo ${combo}`}</span>
-        <span>⏱ {left}s</span>
+        <span>Lv {level}</span>
+        <span className="arc-lives" aria-label={`nyawa ${lives} dari ${LIVES}`}>
+          {Array.from({ length: LIVES }, (_, i) => (
+            <i key={i} className={i < lives ? '' : 'off'}>
+              ♥
+            </i>
+          ))}
+        </span>
         <span>
-          terbaik {best} · combo {localStorage.getItem(BEST_COMBO_KEY) ?? 0}
+          rekor {rec.best}
         </span>
       </div>
       <div className="arcade-screen" onPointerDown={follow} onPointerMove={follow}>
@@ -365,19 +415,22 @@ export default function Arcade() {
                 <h3>{ARCADE.title}</h3>
                 <p>geser jarimu buat gerakin keranjang.</p>
                 <p>
-                  <b className="c-heart">♥ +1</b> <b className="c-star">★ +3</b> <b className="c-storm">☁ −3</b>
+                  <b className="c-heart">♥ +1</b> <b className="c-star">★ +3</b> <b className="c-storm">☁ −1 nyawa</b>
                 </p>
                 <p>tangkap beruntun buat combo ×5. combo 12 = FEVER! cari power-up: U magnet, ⧗ pelan, hati emas.</p>
-                <p>kumpulkan {ARCADE.goal} poin dalam {ARCADE.seconds} detik.</p>
+                <p>petir atau {MISS_MAX} hati beruntun terlewat = -1 nyawa. tiap {ARCADE.seconds} detik makin cepat!</p>
+                <RecordRow rec={rec} />
+                {mission && <MissionNote beat={mission.beat} done={missionDone} />}
               </>
             ) : (
               <>
-                <h3>{score >= ARCADE.goal ? 'menang!' : 'waktu habis'}</h3>
+                <h3>{record ? 'rekor baru!' : score >= ARCADE.goal ? 'hebat!' : 'nyawa habis'}</h3>
                 <p>
-                  skor {score} · combo terbaik {maxCombo}
-                  {record && <b className="arc-record"> ✦ rekor baru!</b>}
+                  skor <b className="arc-record">{score}</b> · level {level} · combo {maxCombo}
                 </p>
-                {score >= ARCADE.goal ? <p className="coupon">{ARCADE.coupon}</p> : <p>sedikit lagi, coba sekali lagi!</p>}
+                <RecordRow rec={rec} />
+                {mission && <MissionNote beat={mission.beat} done={missionDone} />}
+                {score >= ARCADE.goal ? <p className="coupon">{ARCADE.coupon}</p> : <p>capai {ARCADE.goal} poin buat dapat kupon, coba sekali lagi!</p>}
               </>
             )}
             <button className="px-btn primary" onClick={start}>
@@ -388,4 +441,23 @@ export default function Arcade() {
       </div>
     </div>
   )
+}
+
+function RecordRow({ rec }: { rec: typeof ARC0 }) {
+  return (
+    <p className="arc-rec">
+      <span>
+        Rekor <b>{rec.best}</b>
+      </span>
+      <span>
+        Skor terakhir <b>{rec.plays ? rec.last : '-'}</b>
+      </span>
+      <span>
+        Level <b>{rec.level || '-'}</b>
+      </span>
+    </p>
+  )
+}
+function MissionNote({ beat, done }: { beat: number; done: boolean }) {
+  return <p className={'arc-mission' + (done ? ' ok' : '')}>{done ? 'misi harian arcade selesai ✓' : beat ? `misi harian: lewati skor ${beat}` : 'misi harian: main satu ronde'}</p>
 }

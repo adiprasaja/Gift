@@ -1,7 +1,8 @@
 import { useFrame } from '@react-three/fiber'
 import { Sparkles, useTexture } from '@react-three/drei'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { ALBUM, LOOKS } from '../content'
 import { useGame } from '../store'
 import { Chibi } from './Chibi'
@@ -11,6 +12,8 @@ import { canvasTexture, signCanvas, toon, toonClean, toonMap } from './toon'
 import { Prop } from './Models'
 import { LITE, TOUCH } from './quality'
 import { KitMesh } from './kit/KitMesh'
+import { bakeStatic, LIVE } from './batch'
+import { StaticBatch } from './StaticBatch'
 import { dim, useFinale, useTheater } from '../theater'
 import { talking } from '../dialog'
 import { chatMe, popcorn } from './actions'
@@ -122,7 +125,7 @@ const lightY = (t: number) => 3.98 - Math.abs(Math.sin(t * Math.PI * 3)) * 0.2
 
 // Lampu tumbler kecil yang berkelip pelan di atas dinding.
 function FairyLights() {
-  const ref = useRef<THREE.Group>(null)
+  const ref = useRef<THREE.InstancedMesh>(null)
   const N = 26
   const [x0, x1] = LIGHT_X
   const y = lightY
@@ -130,26 +133,30 @@ function FairyLights() {
     const pts = Array.from({ length: 60 }, (_, i) => new THREE.Vector3(x0 + ((x1 - x0) * i) / 59, y(i / 59) + 0.03, 0))
     return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 120, 0.008, 3)
   }, [x0, x1, y])
-  const mats = useMemo(() => ['#ffd27a', '#ffb3c7', '#bfe6ff'].map((c) => new THREE.MeshBasicMaterial({ color: c, toneMapped: false })), [])
+  const m4 = useMemo(() => new THREE.Matrix4(), [])
+  useLayoutEffect(() => {
+    const im = ref.current!
+    const c = ['#ffd27a', '#ffb3c7', '#bfe6ff'].map((x) => new THREE.Color(x))
+    for (let i = 0; i < N; i++) im.setColorAt(i, c[i % 3])
+    im.instanceColor!.needsUpdate = true
+  }, [])
   useFrame(({ clock }) => {
-    ref.current?.children.forEach((b, i) => {
+    const im = ref.current
+    if (!im) return
+    for (let i = 0; i < N; i++) {
+      const t = (i + 0.5) / N
       const k = 0.75 + Math.sin(clock.elapsedTime * 2 + i * 1.3) * 0.25
-      b.scale.setScalar(k)
-    })
+      im.setMatrixAt(i, m4.makeScale(k, k, k).setPosition(x0 + (x1 - x0) * t, y(t) - 0.04, 0.03))
+    }
+    im.instanceMatrix.needsUpdate = true
   })
   return (
     <group position={[0, 0, -3.62]}>
       <mesh geometry={string} material={toon('#5b4a3a')} />
-      <group ref={ref}>
-        {Array.from({ length: N }, (_, i) => {
-          const t = (i + 0.5) / N
-          return (
-            <mesh key={i} material={mats[i % 3]} position={[x0 + (x1 - x0) * t, y(t) - 0.04, 0.03]}>
-              <sphereGeometry args={[0.045, 8, 6]} />
-            </mesh>
-          )
-        })}
-      </group>
+      <instancedMesh ref={ref} args={[undefined, undefined, N]} frustumCulled={false}>
+        <sphereGeometry args={[0.045, 8, 6]} />
+        <meshBasicMaterial toneMapped={false} />
+      </instancedMesh>
     </group>
   )
 }
@@ -166,13 +173,14 @@ function Balloons({ position, colors, seed = 0 }: { position: [number, number, n
     })
   })
   return (
-    <group ref={ref} position={position}>
+    <group ref={ref} position={position} userData={LIVE}>
       {colors.map((c, i) => {
         const a = (i / colors.length) * Math.PI * 2 + seed
         const top: [number, number, number] = [Math.cos(a) * 0.28, 2.1 + (i % 2) * 0.35, Math.sin(a) * 0.2]
         const len = Math.hypot(top[0], top[1], top[2])
         return (
           <group key={i} rotation={[Math.atan2(top[2], top[1]), 0, -Math.atan2(top[0], top[1])]}>
+            <StaticBatch>
             <mesh position={[0, len / 2, 0]} material={toon('#f4f1ea')}>
               <cylinderGeometry args={[0.006, 0.006, len, 3]} />
             </mesh>
@@ -182,6 +190,7 @@ function Balloons({ position, colors, seed = 0 }: { position: [number, number, n
             <mesh position={[0, len + 0.01, 0]} material={toon(c)}>
               <coneGeometry args={[0.04, 0.06, 6]} />
             </mesh>
+            </StaticBatch>
           </group>
         )
       })}
@@ -214,7 +223,7 @@ function PopFly() {
     })
   })
   return (
-    <group ref={ref} visible={false}>
+    <group ref={ref} visible={false} userData={LIVE}>
       {seeds.map((_, i) => (
         <mesh key={i} material={toon(i % 4 ? '#fff6dc' : '#ffd27a')}>
           <dodecahedronGeometry args={[0.055, 0]} />
@@ -230,7 +239,8 @@ function Door() {
   const woodD = toon('#8a5a3b')
   const frame = toon('#fffaf2')
   const brass = toon('#f2c14e', { emissive: '#a37514' })
-  const hall = toon('#ffe2b8', { emissive: '#ffc98a' })
+  // lorong hangat tapi tidak "meledak" putih: emisif jingga redup, sisanya dari lampu & bloom
+  const hall = toon('#f2c394', { emissive: '#a8622c' })
   return (
     <group>
       {/* kusen */}
@@ -254,7 +264,7 @@ function Door() {
           <boxGeometry args={[1.5, 3.2, 0.1]} />
         </mesh>
       ))}
-      <Glow position={[5.2, 1.4, DOOR_Z]} size={2.2} color="#ffd6a0" />
+      <Glow position={[5.3, 1.4, DOOR_Z]} size={1.5} color="#ffb877" />
       {/* daun pintu, terbuka keluar */}
       <group position={[4.78, 0, DOOR_Z + 0.58]} rotation={[0, -1.15, 0]}>
         <mesh material={wood} position={[0, 1.08, -0.56]} castShadow>
@@ -622,7 +632,7 @@ function Screen() {
         <boxGeometry args={[5.6, 0.02, 0.03]} />
       </mesh>
       {/* bingkai + layar; saat finale tergulung naik ke dalam kotak di atas */}
-      <group ref={roll} position={[0, 3.62, 0]}>
+      <group ref={roll} position={[0, 3.62, 0]} userData={LIVE}>
         <mesh material={toon('#2b2230')} position={[0, -1.47, 0]}>
           <boxGeometry args={[5.3, 2.95, 0.06]} />
         </mesh>
@@ -724,7 +734,7 @@ function Projector() {
             for (const z of [-0.12, 0.2]) k.cyl('brass', 0.02, 0.02, 0.24, { y: 1.22, z, seg: 6 })
           }}
         />
-        <group ref={reel}>
+        <group ref={reel} userData={LIVE}>
           {[-0.12, 0.2].map((z) => (
             <mesh key={z} material={dark} position={[0, 1.38, z]} rotation={[0, 0, Math.PI / 2]}>
               <cylinderGeometry args={[0.17, 0.17, 0.05, 14]} />
@@ -777,6 +787,7 @@ function Popcorn({ position, scale = 1 }: { position: [number, number, number]; 
   const corn = toon('#fff1c4')
   return (
     <group position={position} scale={scale}>
+      <StaticBatch>
       {Array.from({ length: 8 }, (_, i) => (
         <mesh key={i} material={i % 2 ? red : white} position={[Math.cos((i / 8) * Math.PI * 2) * 0.1, 0.13, Math.sin((i / 8) * Math.PI * 2) * 0.1]} rotation={[0, -(i / 8) * Math.PI * 2, 0]}>
           <boxGeometry args={[0.02, 0.26, 0.08]} />
@@ -787,6 +798,7 @@ function Popcorn({ position, scale = 1 }: { position: [number, number, number]; 
           <icosahedronGeometry args={[0.045, 0]} />
         </mesh>
       ))}
+      </StaticBatch>
     </group>
   )
 }
@@ -794,6 +806,7 @@ function Popcorn({ position, scale = 1 }: { position: [number, number, number]; 
 function Drink({ position, color }: { position: [number, number, number]; color: string }) {
   return (
     <group position={position}>
+      <StaticBatch>
       <mesh material={toon(color)} position={[0, 0.09, 0]}>
         <cylinderGeometry args={[0.055, 0.045, 0.18, 10]} />
       </mesh>
@@ -803,6 +816,7 @@ function Drink({ position, color }: { position: [number, number, number]; color:
       <mesh material={toon('#ff8fb1')} position={[0.015, 0.25, 0]} rotation={[0, 0, 0.2]}>
         <cylinderGeometry args={[0.008, 0.008, 0.16, 5]} />
       </mesh>
+      </StaticBatch>
     </group>
   )
 }
@@ -893,7 +907,8 @@ function Furniture() {
       </group>
       {/* tanaman hias (model CC0) */}
       <Prop name="plant7" position={[-3.85, 0, -2.75]} scale={0.85} />
-      <Prop name="plant3" position={[3.1, 0, 2.9]} scale={0.7} rotation={1.2} />
+      {/* di sudut dinding kanan, antara meja kerja & pintu (dulu tepat di titik masuk: menimpa gaun) */}
+      <Prop name="plant3" position={[4.25, 0, 0.35]} scale={0.7} rotation={1.2} />
       {[-3.3, 3.5].map((x) => (
         <group key={x} position={[x, 0, -3.1]}>
           <mesh material={woodDark} position={[0, 0.8, 0]}>
@@ -920,7 +935,11 @@ function Furniture() {
 // Vas di meja tamu: bunga yang kamu bawa ditaruh di sini.
 function HideInFinale({ children }: { children: ReactNode }) {
   const fin = useFinale((f) => f.step !== 'off')
-  return <group visible={!fin}>{children}</group>
+  return (
+    <group visible={!fin} userData={LIVE}>
+      {children}
+    </group>
+  )
 }
 
 function Vase() {
@@ -949,7 +968,7 @@ function Letter() {
   })
   if (!wished) return null
   return (
-    <group ref={ref} position={[0.32, 0.45, 0.1]} rotation={[-Math.PI / 2, 0, 0.2]} scale={0.8}>
+    <group ref={ref} userData={LIVE} position={[0.32, 0.45, 0.1]} rotation={[-Math.PI / 2, 0, 0.2]} scale={0.8}>
       <mesh material={toon('#fff8ec')}>
         <boxGeometry args={[0.55, 0.38, 0.02]} />
       </mesh>
@@ -1016,21 +1035,30 @@ function letterCanvas(ch: string, bg: string) {
 function Bunting({ text, position, rotation = 0, width }: { text: string; position: [number, number, number]; rotation?: number; width: number }) {
   const colors = ['#ff8fab', '#ffd166', '#8ecae6', '#cdb4db', '#b8f2c9']
   const chars = [...text]
-  const tex = useMemo(() => chars.map((ch, i) => canvasTexture(letterCanvas(ch === ' ' ? '' : ch, colors[i % colors.length]))), [text])
+  const tex = useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = 64 * chars.length
+    c.height = 64
+    chars.forEach((ch, i) => c.getContext('2d')!.drawImage(letterCanvas(ch === ' ' ? '' : ch, colors[i % colors.length]), i * 64, 0))
+    return canvasTexture(c)
+  }, [text])
+  const geo = useMemo(
+    () =>
+      mergeGeometries(
+        chars.map((_, i) => {
+          const t = chars.length > 1 ? i / (chars.length - 1) : 0.5
+          const g = new THREE.PlaneGeometry(0.24, 0.24).translate((t - 0.5) * width, -Math.sin(t * Math.PI) * 0.22, 0)
+          const uv = g.attributes.uv
+          for (let k = 0; k < uv.count; k++) uv.setX(k, (i + 0.01 + uv.getX(k) * 0.98) / chars.length)
+          return g
+        }),
+      )!,
+    [text, width],
+  )
   return (
-    <group position={position} rotation={[0, rotation, 0]}>
-      {chars.map((_, i) => {
-        const t = chars.length > 1 ? i / (chars.length - 1) : 0.5
-        const x = (t - 0.5) * width
-        const sag = Math.sin(t * Math.PI) * 0.22
-        return (
-          <mesh key={i} position={[x, -sag, 0]}>
-            <planeGeometry args={[0.24, 0.24]} />
-            <meshBasicMaterial map={tex[i]} transparent toneMapped={false} side={THREE.DoubleSide} />
-          </mesh>
-        )
-      })}
-    </group>
+    <mesh position={position} rotation={[0, rotation, 0]} geometry={geo}>
+      <meshBasicMaterial map={tex} transparent toneMapped={false} side={THREE.DoubleSide} forceSinglePass />
+    </mesh>
   )
 }
 
@@ -1114,7 +1142,7 @@ function Decor() {
         <mesh material={toon('#3b2a4a')} position={[0, 0.08, 0.035]}>
           <boxGeometry args={[0.025, 0.16, 0.01]} />
         </mesh>
-        <mesh ref={hand} material={toon('#3b2a4a')} position={[0, 0, 0.04]}>
+        <mesh ref={hand} userData={LIVE} material={toon('#3b2a4a')} position={[0, 0, 0.04]}>
           <boxGeometry args={[0.015, 0.015, 0.01]} />
           <mesh material={toon('#3b2a4a')} position={[0, 0.11, 0]}>
             <boxGeometry args={[0.015, 0.22, 0.01]} />
@@ -1142,7 +1170,7 @@ function Decor() {
           <sphereGeometry args={[0.3, 14, 10]} />
         </mesh>
       ))}
-      <mesh material={toon('#fff8ec')} position={[2.5, 0.015, 0.2]}>
+      <mesh material={toon('#fff8ec')} position={[2.5, 0.008, 0.2]}>
         <cylinderGeometry args={[1.0, 1.0, 0.02, 28]} />
       </mesh>
       {/* debu cahaya hangat yang melayang */}
@@ -1177,6 +1205,7 @@ function Cake() {
   }, [design])
   return (
     <group position={[0, 0.73, 0]}>
+      <StaticBatch rev={design}>
       <mesh material={toon('#ffffff')} position={[0, 0.02, 0]}>
         <cylinderGeometry args={[0.42, 0.42, 0.03, 24]} />
       </mesh>
@@ -1202,7 +1231,8 @@ function Cake() {
           <cylinderGeometry args={[0.015, 0.015, 0.16, 6]} />
         </mesh>
       ))}
-      <group ref={flames} visible={!wished}>
+      </StaticBatch>
+      <group ref={flames} visible={!wished} userData={LIVE}>
         {look.candles.map((c, i) => (
           <mesh key={i} material={toon('#ffcf5a', { emissive: '#ff9d2e' })} position={[c.x, 0.74, c.z]}>
             <coneGeometry args={[0.025, 0.07, 8]} />
@@ -1294,7 +1324,7 @@ function Cloche() {
     g.visible = nk < 0.98
   })
   return (
-    <group ref={ref} position={[0, 0.73, 0]}>
+    <group ref={ref} position={[0, 0.73, 0]} userData={LIVE}>
       <mesh material={mat}>
         <sphereGeometry args={[0.46, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
       </mesh>
@@ -1533,15 +1563,64 @@ function Cozy() {
   )
 }
 
+// Perabot (sofa, meja, rak, kue, tanaman, …) ikut membuat bayangan supaya terasa menapak lantai.
+// Dinding/lantai (receiveShadow) & benda besar tidak ikut: dinding akan menutup cahaya jendela.
+// Ruangan kecil & kotak bayangan rapat (±7 m), jadi biaya shadow pass tetap kecil.
+// Mode ringan (LITE) dilewati seluruhnya: tiap caster menambah draw call di shadow pass.
+const tmpSphere = new THREE.Sphere()
+const LAMP = 9
+// geometri lengkung: kalau kecil & ikut menerima bayangan, permukaannya membayangi diri sendiri
+// (shadow acne / garis-garis di bola, silinder, donat) — cukup membuat bayangan saja
+const CURVED = new Set(['SphereGeometry', 'CylinderGeometry', 'CapsuleGeometry', 'ConeGeometry', 'TorusGeometry', 'LatheGeometry', 'IcosahedronGeometry', 'DodecahedronGeometry', 'OctahedronGeometry', 'TorusKnotGeometry', 'TubeGeometry'])
+function castFurnitureShadows(root: THREE.Object3D) {
+  if (LITE) return
+  root.updateWorldMatrix(true, true)
+  const visit = (o: THREE.Object3D) => {
+    // subtree yang belum aktif (langit/balkon finale, efek tersembunyi) tidak disentuh: bisa
+    // dibedakan dari penanda noShadow atau visible=false saat ruangan dipasang
+    if (o.userData.noShadow || !o.visible) return
+    for (const ch of o.children) visit(ch)
+    const m = o as THREE.Mesh
+    if (!m.isMesh || m.castShadow || m.receiveShadow || m.userData.xray) return
+    const mat = m.material as THREE.Material
+    if (Array.isArray(mat) || !(mat as THREE.MeshToonMaterial).isMeshToonMaterial || mat.transparent || mat.side === THREE.BackSide) return
+    const g = m.geometry
+    if (!g.boundingSphere) g.computeBoundingSphere()
+    tmpSphere.copy(g.boundingSphere!).applyMatrix4(m.matrixWorld)
+    // detail kecil (lilin, popcorn, kancing, kumis…) bayangannya tak terlihat: dilewati supaya
+    // shadow pass tidak menambah ratusan draw call di HP
+    if (tmpSphere.radius > 1.8 || tmpSphere.radius < 0.12 || tmpSphere.center.y > 3.2) return
+    m.castShadow = true
+    // menerima bayangan hanya untuk permukaan datar/kotak atau benda lengkung yang cukup besar
+    // (dudukan sofa, meja bundar); lengkung kecil tetap memakai shading toon tanpa self-shadow
+    m.receiveShadow = !CURVED.has(g.type) || tmpSphere.radius > 0.6
+  }
+  visit(root)
+}
+
 export default function Interior() {
   const lamp = useRef<THREE.PointLight>(null)
+  const root = useRef<THREE.Group>(null)
+  useEffect(() => {
+    const r = root.current
+    if (!r) return
+    castFurnitureShadows(r)
+    // setelah pengaturan bayangan per benda: gabungkan perabot & dinding yang diam (lihat batch.ts)
+    const undo = bakeStatic(r, 0, false)
+    // beberapa model (kit/GLB) baru masuk setelah dimuat: ulangi sekali lagi
+    const id = setTimeout(() => castFurnitureShadows(r), 1500)
+    return () => {
+      clearTimeout(id)
+      undo()
+    }
+  }, [])
   useFrame(() => {
     // finale: semua lampu padam total, hanya lilin & langit
     const off = useFinale.getState().step !== 'off' ? 1 : 0.85
-    if (lamp.current) lamp.current.intensity = 6 * (1 - dim.v * off)
+    if (lamp.current) lamp.current.intensity = LAMP * (1 - dim.v * off)
   })
   return (
-    <group>
+    <group ref={root}>
       <Room />
       <Screen />
       <Projector />
@@ -1553,8 +1632,12 @@ export default function Interior() {
       <Me />
       <Cozy />
       <FrontNook />
-      <NightView />
-      <pointLight ref={lamp} position={[0, 2.6, 0.5]} color="#ffd6a8" intensity={6} distance={9} decay={1.6} />
+      {/* pemandangan malam finale: tidak ikut castFurnitureShadows */}
+      <group userData={{ noShadow: true, ...LIVE }}>
+        <NightView />
+      </group>
+      {/* lampu tengah hangat: lebih kuat & meluruh ke tepi → tengah ruangan hangat, sudut lebih dalam */}
+      <pointLight ref={lamp} position={[0, 2.6, 0.5]} color="#ffcf98" intensity={LAMP} distance={10} decay={1.5} />
     </group>
   )
 }

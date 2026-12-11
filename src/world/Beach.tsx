@@ -11,6 +11,8 @@ import { BEACH, KID, nav, REST, SOUTH_BRIDGE } from './nav'
 import { Forest, type TreeAt } from './Props'
 import { Island, rng, WATER_Y, type IslandSpec } from './Terrain'
 import { toon, toonClean } from './toon'
+import { LIVE } from './batch'
+import { StaticBatch } from './StaticBatch'
 
 // Pulau ketiga yang bisa dijelajahi: Pantai Selatan. Dicapai lewat gerbang desa dan jembatan kayu
 // panjang dengan panggung istirahat di tengah. Kakek Laut memancing di dermaga sisi barat
@@ -162,6 +164,12 @@ function Boardwalk() {
 // ---------- papan petunjuk ----------
 export function Signpost({ position, text, rotation = 0 }: { position: [number, number, number]; text: string; rotation?: number }) {
   const tex = useMemo(() => carvedSign(text.replace(/[←→]/g, '').trim(), '#b07a4c', '#fff6e4', '#f2c14e'), [text])
+  // satu material untuk kedua muka papan → ikut digabung (userData.batch)
+  const face = useMemo(() => {
+    const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false })
+    m.userData.batch = true
+    return m
+  }, [tex])
   const dir = text.includes('→') ? 1 : text.includes('←') ? -1 : 0
   // papan penunjuk ukir: tiang kayu dengan topi, papan berujung panah, tulisan di kedua sisi
   return (
@@ -171,17 +179,16 @@ export function Signpost({ position, text, rotation = 0 }: { position: [number, 
         build={(k) => {
           k.box('woodDark', 0.11, 1.35, 0.11, { y: 0, base: true, r: 0.03, tile: 0.6 })
           k.cyl('woodDark', 0.0, 0.1, 0.12, { y: 1.41, seg: 4, ry: Math.PI / 4 })
-          k.box('wood', 1.06, 0.34, 0.06, { y: 1.08, x: dir * 0.04, r: 0.04, tile: 0.6 })
+          k.box('wood', 1.06, 0.34, 0.14, { y: 1.08, x: dir * 0.04, r: 0.04, tile: 0.6 })
           if (dir) k.cyl('wood', 0.0, 0.24, 0.17, { x: dir * 0.6, y: 1.08, rz: -dir * Math.PI / 2, seg: 3, rx: Math.PI / 2 })
           k.cyl('stone', 0.16, 0.2, 0.12, { y: 0.06, seg: 8 })
           for (const y of [0.92, 1.24]) k.add('rope', new THREE.TorusGeometry(0.075, 0.015, 5, 12), { y, rx: Math.PI / 2 })
         }}
         extra={{ rope: toonClean('#e8d5a8') }}
       />
-      {[0.034, -0.034].map((z) => (
-        <mesh key={z} position={[dir * 0.04, 1.08, z]} rotation={[0, z < 0 ? Math.PI : 0, 0]}>
+      {[0.074, -0.074].map((z) => (
+        <mesh key={z} position={[dir * 0.04, 1.08, z]} rotation={[0, z < 0 ? Math.PI : 0, 0]} material={face}>
           <planeGeometry args={[0.98, 0.32]} />
-          <meshBasicMaterial map={tex} transparent toneMapped={false} />
         </mesh>
       ))}
     </group>
@@ -355,28 +362,30 @@ function Crabs() {
     })
   })
   return (
-    <group ref={ref}>
+    <group ref={ref} userData={LIVE}>
       {homes.map((_, i) => (
         <group key={i}>
-          <mesh material={red} position={[0, 0.08, 0]} scale={[1.3, 0.6, 1]}>
-            <sphereGeometry args={[0.1, 10, 8]} />
-          </mesh>
+          <StaticBatch>
+            <mesh material={red} position={[0, 0.08, 0]} scale={[1.3, 0.6, 1]}>
+              <sphereGeometry args={[0.1, 10, 8]} />
+            </mesh>
+            {[-0.04, 0.04].map((x) => (
+              <group key={x} position={[x, 0.17, 0.05]}>
+                <mesh material={white}>
+                  <sphereGeometry args={[0.022, 6, 5]} />
+                </mesh>
+                <mesh material={dark} position={[0, 0, 0.016]}>
+                  <sphereGeometry args={[0.011, 5, 4]} />
+                </mesh>
+              </group>
+            ))}
+          </StaticBatch>
           <mesh material={red} position={[-0.15, 0.1, 0.06]}>
             <sphereGeometry args={[0.045, 6, 5]} />
           </mesh>
           <mesh material={red} position={[0.15, 0.1, 0.06]}>
             <sphereGeometry args={[0.045, 6, 5]} />
           </mesh>
-          {[-0.04, 0.04].map((x) => (
-            <group key={x} position={[x, 0.17, 0.05]}>
-              <mesh material={white}>
-                <sphereGeometry args={[0.022, 6, 5]} />
-              </mesh>
-              <mesh material={dark} position={[0, 0, 0.016]}>
-                <sphereGeometry args={[0.011, 5, 4]} />
-              </mesh>
-            </group>
-          ))}
         </group>
       ))}
     </group>
@@ -421,12 +430,13 @@ function Kid() {
     p.needsUpdate = true
   })
   return (
-    <group>
+    <group userData={LIVE}>
       <group ref={body} position={[KID[0], 0, KID[1]]}>
         <Chibi look={LOOKS.bintang} who="bintang" act="play" scale={0.82} attend={() => (Math.hypot(nav.pos.x - KID[0], nav.pos.z - KID[1]) < 4 ? [nav.pos.x, nav.pos.z] : null)} wave={false} />
       </group>
       <primitive object={line} />
       <group ref={kite}>
+        <StaticBatch>
         <mesh rotation={[0, 0, Math.PI / 4]} scale={[1, 1.35, 1]}>
           <planeGeometry args={[0.8, 0.8]} />
           <meshToonMaterial color="#ff6b6b" side={THREE.DoubleSide} />
@@ -440,6 +450,7 @@ function Kid() {
             <boxGeometry args={[0.12, 0.05, 0.01]} />
           </mesh>
         ))}
+        </StaticBatch>
       </group>
     </group>
   )
@@ -455,7 +466,7 @@ const PALMS: TreeAt[] = [
 
 export default function Beach() {
   return (
-    <group>
+    <StaticBatch>
       <Island spec={BEACH_ISLAND} rows={SANDY} grass={false} topColor="#f6e4b8" rocks={14} M={170} />
       <Boardwalk />
       <Signpost position={[-2.05, 0, 11.3]} text="PANTAI ↓" rotation={0.25} />
@@ -468,6 +479,6 @@ export default function Beach() {
       <Crabs />
       <Kid />
       <Gulls center={[0, 31]} r={6} h={5} n={3} speed={0.28} />
-    </group>
+    </StaticBatch>
   )
 }

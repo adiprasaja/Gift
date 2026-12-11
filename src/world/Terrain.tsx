@@ -2,6 +2,7 @@ import { Instance, Instances } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useMemo } from 'react'
 import * as THREE from 'three'
+import { BEND_ON } from './bend'
 import { canvasTexture, grassCanvas, toon, toonMap, toonVC } from './toon'
 
 // Pulau organik: atas rumput (dipecah jadi banyak segitiga supaya ikut melengkung),
@@ -57,7 +58,7 @@ function ringOf(sp: IslandSpec, M: number): Ring {
 function topGeometry(sp: IslandSpec, ring: Ring, uvScale: number) {
   const M = ring.pts.length
   const maxR = Math.max(sp.a, sp.b)
-  const N = Math.max(4, Math.ceil(maxR / 0.7))
+  const N = Math.max(3, Math.ceil(maxR / (BEND_ON ? 0.7 : 4))) // datar tanpa lengkungan: cincin rapat tidak menambah bentuk
   const y = sp.top ?? 0
   const pos: number[] = []
   const uv: number[] = []
@@ -127,20 +128,21 @@ function bandGeometry(ring: Ring, rows: Row[], y0 = 0) {
 
 // profil tebing + pantai untuk pulau setinggi 0 di atas permukaan air
 export const CLIFF: Row[] = [
-  [0, 0, '#8fbf5e'],
-  [0.12, -0.14, '#7fb069'],
-  [0.12, -0.14, '#cf9963'],
-  [0.2, -0.42, '#c08a57'],
-  [0.2, -0.42, '#ab774b'],
-  [0.3, -0.93, '#94633f'],
-  [0.3, -0.93, '#f6e4b8'],
-  [1.2, -1.03, '#f3dfb0'],
-  [1.9, -1.5, '#d8bf8d'],
+  // cel: bibir rumput hijau segar, tebing tanah hangat, pasir krem bersih
+  [0, 0, '#82c44f'],
+  [0.12, -0.14, '#6fb24a'],
+  [0.12, -0.14, '#d39a5e'],
+  [0.2, -0.42, '#c48852'],
+  [0.2, -0.42, '#ad7444'],
+  [0.3, -0.93, '#94603a'],
+  [0.3, -0.93, '#f7e2b2'],
+  [1.2, -1.03, '#f3dcaa'],
+  [1.9, -1.5, '#d9bc86'],
 ]
 const SHALLOW: Row[] = [
-  [1.5, 0, '#e9fbff', 0.55],
-  [2.2, 0, '#bdeff3', 0.5],
-  [5.5, 0, '#9fe3ee', 0],
+  [1.5, 0, '#e4f7ff', 0.6],
+  [2.2, 0, '#9ddcf7', 0.55],
+  [5.5, 0, '#6cc4f2', 0],
 ]
 const FOAM: Row[] = [
   [1.25, 0, '#ffffff', 0.85],

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { StarRating } from '../ui/StarRating'
 import { snd } from '../audio'
-import type { CakeDesign, CakeTop } from '../store'
+import { useGame, type CakeDesign, type CakeTop } from '../store'
 import { gameNow } from '../settings'
+import { cakeMissing, cakeText, ordersOpen, recipeFor, takeOrder } from '../orders'
+import { RECIPES, TOPS, type Base, type Frost, type IngId, type Recipe, type Station, type TopKind } from '../recipes'
+import { OrderCard } from '../ui/OrderCard'
 
 // Dapur Pak Roti: masak dari nol.
 //   bahan  → pilih bahan sesuai resep (awas bahan iseng: cabai, garam, kopi)
@@ -13,7 +16,6 @@ import { gameNow } from '../settings'
 // Cerita: kue ulang tahun "pesanan rahasia" (sebenarnya pesanan Galih). Desainnya disimpan
 // dan muncul di meja ruang nonton.
 
-type IngId = 'tepung' | 'telur' | 'gula' | 'susu' | 'mentega' | 'cokelat' | 'madu' | 'garam' | 'cabai' | 'kopi'
 // mangkuk gula berisi gula batu (emoji 🍬 itu permen, bukan gula)
 function SugarBowl() {
   return (
@@ -40,84 +42,6 @@ const ING: Record<IngId, { name: string; icon: React.ReactNode; oops?: string }>
 }
 const PANTRY: IngId[] = ['tepung', 'cabai', 'telur', 'gula', 'kopi', 'susu', 'mentega', 'garam', 'cokelat', 'madu']
 
-export type TopKind = 'stroberi' | 'krim' | 'cokelat' | 'taburan' | 'lilin' | 'hati' | 'blueberry'
-const TOPS: Record<TopKind, { name: string; shape: string; color: string }> = {
-  stroberi: { name: 'Stroberi', shape: 'berry', color: '#e0324b' },
-  krim: { name: 'Krim', shape: 'swirl', color: '#fffaf2' },
-  cokelat: { name: 'Cokelat', shape: 'chip', color: '#7a4a33' },
-  blueberry: { name: 'Blueberry', shape: 'blue', color: '#4d5fb3' },
-  hati: { name: 'Hati', shape: 'heart', color: '#ff6b8a' },
-  taburan: { name: 'Taburan', shape: 'sprinkle', color: '#ffd166' },
-  lilin: { name: 'Lilin', shape: 'candle', color: '#8ecae6' },
-}
-
-type Base = 'cake' | 'pancake' | 'cookie'
-type Station = 'bahan' | 'kocok' | 'oven' | 'susun' | 'wajan' | 'cetak' | 'hias'
-interface Frost {
-  id: string
-  name: string
-  color: string
-}
-interface Recipe {
-  id: string
-  name: string
-  blurb: string
-  base: Base
-  ing: Partial<Record<IngId, number>>
-  steps: Station[]
-  frosts: Frost[]
-  tops: TopKind[]
-  order: { who: string; text: string; frost?: string; need: Partial<Record<TopKind, number>> }
-}
-const RECIPES: Recipe[] = [
-  {
-    id: 'bolu',
-    name: 'Bolu Ulang Tahun',
-    blurb: 'bolu lembut dua tingkat',
-    base: 'cake',
-    ing: { tepung: 2, telur: 2, gula: 1, susu: 1 },
-    steps: ['bahan', 'kocok', 'oven', 'susun', 'hias'],
-    frosts: [
-      { id: 'vanila', name: 'Vanila', color: '#fff6e8' },
-      { id: 'stroberi', name: 'Stroberi', color: '#ffb3c7' },
-      { id: 'cokelat', name: 'Ganache', color: '#7a4a33' },
-      { id: 'matcha', name: 'Matcha', color: '#b5d99c' },
-    ],
-    tops: ['stroberi', 'krim', 'blueberry', 'hati', 'cokelat', 'taburan', 'lilin'],
-    order: { who: 'pesanan rahasia', text: 'hias secantik mungkin. jangan lupa lilinnya!', need: { lilin: 1 } },
-  },
-  {
-    id: 'pancake',
-    name: 'Pancake Madu',
-    blurb: 'tumpukan pancake empuk',
-    base: 'pancake',
-    ing: { tepung: 1, telur: 1, susu: 2, mentega: 1 },
-    steps: ['bahan', 'kocok', 'wajan', 'hias'],
-    frosts: [
-      { id: 'madu', name: 'Madu', color: '#f2b84b' },
-      { id: 'cokelat', name: 'Saus Cokelat', color: '#7a4a33' },
-      { id: 'krim', name: 'Krim', color: '#fff6e8' },
-    ],
-    tops: ['stroberi', 'blueberry', 'krim', 'cokelat', 'taburan', 'hati'],
-    order: { who: 'Dek Rara', text: 'pancake siram madu, pakai 3 stroberi', frost: 'madu', need: { stroberi: 3 } },
-  },
-  {
-    id: 'cookies',
-    name: 'Cookies Cokelat',
-    blurb: 'cookies renyah aneka bentuk',
-    base: 'cookie',
-    ing: { tepung: 2, mentega: 1, gula: 1, cokelat: 2 },
-    steps: ['bahan', 'kocok', 'cetak', 'oven', 'hias'],
-    frosts: [
-      { id: 'polos', name: 'Polos', color: '#e0ae72' },
-      { id: 'pink', name: 'Icing Pink', color: '#ffb3c7' },
-      { id: 'biru', name: 'Icing Biru', color: '#a9d8ff' },
-      { id: 'putih', name: 'Icing Putih', color: '#fff6e8' },
-    ],
-    tops: ['hati', 'taburan', 'cokelat', 'blueberry', 'stroberi'],
-    order: { who: 'Mas Bima', text: 'cookies icing pink, kasih hati', frost: 'pink', need: { hati: 2 } },
-  },
-]
 const STEP_NAME: Record<Station, string> = { bahan: 'bahan', kocok: 'kocok', oven: 'panggang', susun: 'susun', wajan: 'wajan', cetak: 'cetak', hias: 'hias' }
 // bahan yang harus ditimbang dulu (per takaran resep)
 const WEIGH: Partial<Record<IngId, { per: number; unit: string }>> = {
@@ -253,6 +177,8 @@ export interface KitchenResult {
   recipe: string
   stars: number
   design: CakeDesign
+  frost?: string // id krim, untuk panel Koleksi
+  order?: boolean // kue ini untuk pesanan pelanggan
 }
 
 export default function Bakery({ story, onDone }: { story: boolean; onDone: (r: KitchenResult) => void }) {
@@ -285,12 +211,16 @@ export default function Bakery({ story, onDone }: { story: boolean; onDone: (r: 
   const [tool, setTool] = useState<TopKind>('stroberi')
   const [tops, setTops] = useState<CakeTop[]>([])
   const [done, setDone] = useState(false)
+  // pesanan pelanggan: null = masak bebas / cerita
+  const offer = useGame((g) => (ordersOpen(g) ? g.orders.roti : null))
+  const [ordering, setOrdering] = useState(false)
 
   const station = recipe && si >= 0 && !done ? recipe.steps[si] : null
   if (import.meta.env.DEV) Object.assign(window, { __kitchen: { station, heat: heatRef.current, recipe: recipe?.id, mix } })
 
-  const begin = (r: Recipe) => {
+  const begin = (r: Recipe, forOrder = false) => {
     setRecipe(r)
+    setOrdering(forOrder)
     setSi(-1)
     setScores([])
     setHave({})
@@ -582,6 +512,18 @@ export default function Bakery({ story, onDone }: { story: boolean; onDone: (r: 
   }
   const finish = () => {
     if (!recipe) return
+    if (ordering && offer) {
+      // pesanan tidak bisa gagal: kalau belum cocok, beri tahu apa yang kurang
+      const miss = cakeMissing(offer, frost?.id, tops)
+      if (miss) {
+        snd.bad()
+        const m = `pesanan ${offer.who}: ${miss}`
+        setMsg(m)
+        setTimeout(() => setMsg((x) => (x === m ? '' : x)), 2200)
+        return
+      }
+      setMsg('')
+    }
     const o = recipe.order
     const needs = Object.entries(o.need) as [TopKind, number][]
     const met = needs.filter(([k, n]) => tops.filter((t) => t.k === k).length >= n).length
@@ -603,7 +545,12 @@ export default function Bakery({ story, onDone }: { story: boolean; onDone: (r: 
       <div className="kit">
         <div className="kit-book">
           <b>Buku Resep Pak Roti</b>
-          <p>mau masak apa hari ini?</p>
+          {offer ? (
+            <OrderCard who={offer.who} text={cakeText(offer)} onTake={() => (takeOrder('roti'), begin(recipeFor(offer), true))} icon="cake" />
+          ) : (
+            <p>mau masak apa hari ini?</p>
+          )}
+          {offer && <p>atau masak bebas:</p>}
           <div className="kit-recipes">
             {RECIPES.map((r) => (
               <button key={r.id} className="kit-recipe" onClick={() => begin(r)}>
@@ -919,15 +866,19 @@ export default function Bakery({ story, onDone }: { story: boolean; onDone: (r: 
             <p>{comment}</p>
             <div className="kit-actions">
               {story ? (
-                <button className="px-btn primary" onClick={() => onDone({ recipe: recipe.id, stars, design: { frost: frost?.color ?? '#fff6e8', tops } })}>
+                <button className="px-btn primary" onClick={() => onDone({ recipe: recipe.id, stars, frost: frost?.id, order: ordering, design: { frost: frost?.color ?? '#fff6e8', tops } })}>
                   serahkan ke Pak Roti ♥
+                </button>
+              ) : ordering ? (
+                <button className="px-btn primary" onClick={() => onDone({ recipe: recipe.id, stars, frost: frost?.id, order: true, design: { frost: frost?.color ?? '#fff6e8', tops } })}>
+                  serahkan pesanan ♥
                 </button>
               ) : (
                 <>
                   <button className="px-btn" onClick={() => setRecipe(null)}>
                     masak yang lain
                   </button>
-                  <button className="px-btn primary" onClick={() => onDone({ recipe: recipe.id, stars, design: { frost: frost?.color ?? '#fff6e8', tops } })}>
+                  <button className="px-btn primary" onClick={() => onDone({ recipe: recipe.id, stars, frost: frost?.id, order: ordering, design: { frost: frost?.color ?? '#fff6e8', tops } })}>
                     sajikan ♥
                   </button>
                 </>

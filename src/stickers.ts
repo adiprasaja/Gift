@@ -32,6 +32,56 @@ export const STICKERS: Sticker[] = [
   { id: 'finale', name: 'Malam Pemutaran', hint: 'tamatkan ceritanya', glyph: '🎆', color: '#7d6cff' },
 ]
 
+// Stiker tambahan dari mekanik endless. Sengaja TERPISAH dari 17 stiker cerita di atas: kredit penutup dan
+// laptop tetap menghitung stiker cerita saja.
+//   harian = hadiah acak misi & pesanan · langka = hadiah 3/3 misi · khusus = syarat tertentu
+export type ExtraKind = 'harian' | 'langka' | 'khusus'
+const DAY = 'hadiah acak misi & pesanan'
+const ALL3 = 'selesaikan 3/3 misi sehari'
+export const EXTRAS: (Sticker & { kind: ExtraKind })[] = [
+  { id: 'h-matahari', kind: 'harian', name: 'Matahari Pagi', hint: DAY, glyph: '🌞', color: '#ffe08a' },
+  { id: 'h-semanggi', kind: 'harian', name: 'Daun Semanggi', hint: DAY, glyph: '🍀', color: '#c5ecb5' },
+  { id: 'h-kupu', kind: 'harian', name: 'Kupu-kupu', hint: DAY, glyph: '🦋', color: '#bfe6ff' },
+  { id: 'h-jamur', kind: 'harian', name: 'Jamur Kecil', hint: DAY, glyph: '🍄', color: '#ffc9c2' },
+  { id: 'h-teh', kind: 'harian', name: 'Teh Hangat', hint: DAY, glyph: '🍵', color: '#d9efc2' },
+  { id: 'h-payung', kind: 'harian', name: 'Payung Hujan', hint: DAY, glyph: '☂️', color: '#d6d0ff' },
+  { id: 'h-donat', kind: 'harian', name: 'Donat Meses', hint: DAY, glyph: '🍩', color: '#ffd0e0' },
+  { id: 'h-siput', kind: 'harian', name: 'Siput Santai', hint: DAY, glyph: '🐌', color: '#f2dcb8' },
+  { id: 'h-kelapa', kind: 'harian', name: 'Es Kelapa', hint: DAY, glyph: '🥥', color: '#e6dccb' },
+  { id: 'h-layang', kind: 'harian', name: 'Layang-layang', hint: DAY, glyph: '🪁', color: '#ffd9a8' },
+  { id: 'h-buku', kind: 'harian', name: 'Buku Cerita', hint: DAY, glyph: '📖', color: '#f6e7b0' },
+  { id: 'h-nada', kind: 'harian', name: 'Lagu Pelan', hint: DAY, glyph: '🎵', color: '#e2d2ff' },
+  { id: 'l-pelangi', kind: 'langka', name: 'Pelangi Sore', hint: ALL3, glyph: '🌈', color: '#ffd6ea' },
+  { id: 'l-bintang', kind: 'langka', name: 'Bintang Jatuh', hint: ALL3, glyph: '🌠', color: '#a9b4f0' },
+  { id: 'l-permata', kind: 'langka', name: 'Permata Laut', hint: ALL3, glyph: '💎', color: '#a8ecf2' },
+  { id: 'l-paus', kind: 'langka', name: 'Paus Penyanyi', hint: ALL3, glyph: '🐳', color: '#a9d8ff' },
+  { id: 'l-istana', kind: 'langka', name: 'Istana Kecil', hint: ALL3, glyph: '🏰', color: '#f3c9e6' },
+  { id: 'l-bulan', kind: 'langka', name: 'Bulan Sabit', hint: ALL3, glyph: '🌙', color: '#cfc6ff' },
+  { id: 'l-burung', kind: 'langka', name: 'Merpati Surat', hint: ALL3, glyph: '🕊️', color: '#e4eefc' },
+  { id: 'l-cincin', kind: 'langka', name: 'Cincin Janji', hint: ALL3, glyph: '💍', color: '#ffe6b8' },
+  { id: 'emas7', kind: 'khusus', name: 'Emas 7 Hari', hint: 'streak misi 7 hari', glyph: '🏅', color: '#ffc93c' },
+  { id: 'emas30', kind: 'khusus', name: 'Emas 30 Hari', hint: 'streak misi 30 hari', glyph: '👑', color: '#ffb92e' },
+  { id: 'angler', kind: 'khusus', name: 'Kolektor Laut', hint: 'lengkapi Buku Ikan', glyph: '🐠', color: '#8fdcec' },
+  { id: 'order5', kind: 'khusus', name: 'Langganan Desa', hint: 'selesaikan 5 pesanan', glyph: '🧺', color: '#f0c99a' },
+  { id: 'order25', kind: 'khusus', name: 'Toko Andalan', hint: 'selesaikan 25 pesanan', glyph: '🏪', color: '#ffc2a8' },
+  { id: 'arc5', kind: 'khusus', name: 'Level 5', hint: 'capai level 5 di Tangkap Hati', glyph: '🚀', color: '#c9c2ff' },
+]
+const left = (k: ExtraKind) => EXTRAS.filter((x) => x.kind === k && !useGame.getState().extras.includes(x.id))
+export const extrasLeft = (k: ExtraKind) => left(k).length
+export function randomExtra(k: ExtraKind, r: () => number) {
+  const pool = left(k)
+  return pool[Math.floor(r() * pool.length)]
+}
+// true = baru didapat. quiet: spanduknya digabung ke spanduk misi / pesanan
+export function earnExtra(id: string, quiet = false) {
+  const g = useGame.getState()
+  const s = EXTRAS.find((x) => x.id === id)
+  if (!s || g.extras.includes(id)) return false
+  useGame.setState({ extras: [...g.extras, id] })
+  if (!quiet) showBanner(s.name, 'stiker tambahan ' + (g.extras.length + 1) + '/' + EXTRAS.length, s.glyph, 'stiker baru!')
+  return true
+}
+
 export function earn(id: string) {
   const g = useGame.getState()
   if (g.stickers.includes(id)) return

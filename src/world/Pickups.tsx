@@ -2,7 +2,8 @@ import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { useGame } from '../store'
-import { collectHeart } from './actions'
+import { dailyHeart } from '../daily'
+import { collectDailyHeart, collectHeart } from './actions'
 import { bursts } from './fx'
 import { HEARTS } from './layout'
 import { nav } from './nav'
@@ -24,7 +25,7 @@ export function heartGeometry() {
   return heartGeo
 }
 
-function HeartPickup({ i }: { i: number }) {
+function HeartPickup({ i, onGet = collectHeart }: { i: number; onGet?: (i: number) => void }) {
   const ref = useRef<THREE.Group>(null)
   const [x, z] = HEARTS[i]
   const mat = toon('#ff6f91', { emissive: '#e0406a' })
@@ -43,7 +44,7 @@ function HeartPickup({ i }: { i: number }) {
     g.position.y = 0.75 + Math.sin(t * 2.2 + i) * 0.1 + n.k * 0.15
     g.rotation.y = t * (1.8 + n.k * 2) + i
     g.scale.setScalar(0.42 * (1 + n.k * (0.35 + 0.12 * Math.sin(t * 8))))
-    if (d < 0.75) collectHeart(i)
+    if (d < 0.75) onGet(i)
   })
   return (
     <group position={[x, 0, z]}>
@@ -60,9 +61,11 @@ function HeartPickup({ i }: { i: number }) {
 
 export function Pickups() {
   const got = useGame((s) => s.hearts)
+  const extra = useGame(dailyHeart)
   return (
     <group>
       {HEARTS.map((_, i) => (got.includes(i) ? null : <HeartPickup key={i} i={i} />))}
+      {extra !== null && <HeartPickup key="harian" i={extra} onGet={collectDailyHeart} />}
     </group>
   )
 }

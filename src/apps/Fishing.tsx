@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { earn } from '../stickers'
+import { progress, streakNow } from '../daily'
+import { angler, FISH, fishKinds, fishOdds, RARITY, rollFish, SPECIES, spOf, type Sp, type SpId } from '../fishdata'
+import { earn, earnExtra } from '../stickers'
 import { setIntensity, snd } from '../audio'
 import { useGame } from '../store'
 import { gameNow } from '../settings'
+import { FishIcon } from '../ui/FishIcon'
+import { drawFish } from './fishArt'
 
 // Mancing bareng Kakek Laut.
 //  1. tahan → meteran tenaga naik-turun, lepas → kail terlempar (makin jauh, ikannya makin besar)
@@ -19,48 +23,18 @@ const FLOOR = 250
 const TIP: [number, number] = [132, 30] // ujung joran saat diam
 
 type Mode = 'intro' | 'aim' | 'charge' | 'fly' | 'sink' | 'wait' | 'bite' | 'fight' | 'caught' | 'miss'
-type SpId = 'teri' | 'badut' | 'buntal' | 'kakap' | 'bot' | 'emas'
-interface Sp {
-  id: SpId
-  name: string
-  color: string
-  belly: string
-  zone: [number, number]
-  depth: [number, number]
-  size: number
-  str: number // kekuatan meronta
-  cm: [number, number]
-  note: string
-}
-const SPECIES: Sp[] = [
-  { id: 'teri', name: 'Ikan Teri', color: '#9fc9e6', belly: '#e6f4ff', zone: [150, 300], depth: [118, 170], size: 0.6, str: 0.55, cm: [5, 9], note: 'kecil tapi lincah. kesukaan Choco.' },
-  { id: 'badut', name: 'Ikan Badut', color: '#ff8a3d', belly: '#fff3e6', zone: [210, 380], depth: [140, 210], size: 0.8, str: 0.8, cm: [8, 13], note: 'oranye bergaris putih, kayak Choco versi laut.' },
-  { id: 'buntal', name: 'Ikan Buntal', color: '#e9cf7a', belly: '#fff6d8', zone: [190, 430], depth: [180, 236], size: 0.9, str: 0.7, cm: [12, 20], note: 'kalau kaget langsung menggembung. lucu!' },
-  { id: 'kakap', name: 'Kakap Merah', color: '#e0505e', belly: '#ffd9dc', zone: [320, 470], depth: [160, 235], size: 1.15, str: 1.05, cm: [30, 48], note: 'tangkapan besar! kakek sampai tepuk tangan.' },
-  { id: 'bot', name: 'Sepatu Bot', color: '#7a5236', belly: '#5a3a22', zone: [236, 266], depth: [242, 242], size: 0.9, str: 0.15, cm: [38, 38], note: 'hah? siapa yang buang sepatu ke laut…' },
-  { id: 'emas', name: 'Si Emas', color: '#ffc93c', belly: '#fff1b8', zone: [380, 470], depth: [140, 220], size: 1.5, str: 1.35, cm: [72, 80], note: 'ikan legenda desa. ada gulungan film nyangkut di siripnya!' },
-]
-const spOf = (id: SpId) => SPECIES.find((s) => s.id === id)!
-
-const BOOK_KEY = 'gift-fishbook'
 const BITE_WINDOW = 1.8 // detik untuk mengetuk setelah tanda "!"
-function readBook(): Partial<Record<SpId, number>> {
-  try {
-    return JSON.parse(localStorage.getItem(BOOK_KEY) || '{}')
-  } catch {
-    return {}
-  }
-}
+// catat ke Buku Ikan; true = jenis baru
 function saveCatch(id: SpId, cm: number) {
-  const b = readBook()
+  const b = useGame.getState().fishBook
   const isNew = !(id in b)
-  b[id] = Math.max(b[id] ?? 0, cm)
-  try {
-    localStorage.setItem(BOOK_KEY, JSON.stringify(b))
-  } catch {
-    // tidak wajib
-  }
+  useGame.setState({ fishBook: { ...b, [id]: Math.max(b[id] ?? 0, cm) } })
   return isNew
+}
+// peluang ikan jarang & langka: streak misi + rata-rata bond kedua kucing
+function odds() {
+  const g = useGame.getState()
+  return fishOdds(streakNow(g.daily), (g.bond.choco + g.bond.cotton) / 2)
 }
 
 interface Fish {
@@ -101,7 +75,15 @@ interface State {
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 
-function spawn(): Fish[] {
+function place(id: SpId): Fish {
+  const sp = spOf(id)
+  const y = rnd(...sp.depth)
+  return { sp, x: rnd(...sp.zone), y, ty: y, vx: id === 'bot' ? 0 : (Math.random() < 0.5 ? -1 : 1) * rnd(8, 18), flee: 0, puff: 0 }
+}
+// mancing bebas: sepuluh ikan diundi menurut rarity + satu sepatu bot
+const spawnFree = (): Fish[] => [...Array.from({ length: 10 }, () => place(rollFish(odds()))), place('bot')]
+// cerita Si Emas: isi lautnya tetap
+function spawnStory(): Fish[] {
   const plan: [SpId, number][] = [
     ['teri', 3],
     ['badut', 2],
@@ -112,104 +94,13 @@ function spawn(): Fish[] {
   ]
   const out: Fish[] = []
   for (const [id, n] of plan) {
-    const sp = spOf(id)
-    for (let i = 0; i < n; i++) {
-      const y = rnd(...sp.depth)
-      out.push({ sp, x: rnd(...sp.zone), y, ty: y, vx: id === 'bot' ? 0 : (Math.random() < 0.5 ? -1 : 1) * rnd(8, 18), flee: 0, puff: 0 })
-    }
+    for (let i = 0; i < n; i++) out.push(place(id))
   }
   return out
 }
 
 // ---------------------------------------------------------------------------
 // gambar
-
-function drawFish(c: CanvasRenderingContext2D, f: { sp: Sp; puff?: number }, x: number, y: number, dir: number, t: number, s = 1) {
-  const sp = f.sp
-  c.save()
-  c.translate(x, y)
-  c.scale(dir < 0 ? -s : s, s)
-  if (sp.id === 'bot') {
-    c.fillStyle = sp.color
-    c.fillRect(-6, -14, 10, 17)
-    c.fillRect(-6, -1, 18, 8)
-    c.fillStyle = sp.belly
-    c.fillRect(-6, 5, 18, 2)
-    c.fillRect(-6, -14, 10, 2)
-    c.restore()
-    return
-  }
-  const k = sp.size
-  const puff = sp.id === 'buntal' ? (f.puff ?? 0) : 0
-  const L = 12 * k
-  const R = 6 * k * (1 + puff * 0.9)
-  const wag = Math.sin(t * 10) * 3 * k
-  // ekor
-  c.fillStyle = sp.id === 'emas' ? '#ff9f1c' : sp.color
-  c.beginPath()
-  c.moveTo(-L + 2, 0)
-  c.lineTo(-L - 7 * k, -5 * k + wag)
-  c.lineTo(-L - 7 * k, 5 * k + wag)
-  c.closePath()
-  c.fill()
-  // badan
-  if (sp.id === 'emas') {
-    const g = c.createLinearGradient(0, -R, 0, R)
-    g.addColorStop(0, '#ffe27a')
-    g.addColorStop(0.5, '#ffc93c')
-    g.addColorStop(1, '#e89a1c')
-    c.fillStyle = g
-  } else c.fillStyle = sp.color
-  c.beginPath()
-  c.ellipse(0, 0, L, R, 0, 0, Math.PI * 2)
-  c.fill()
-  c.fillStyle = sp.belly
-  c.beginPath()
-  c.ellipse(1, R * 0.35, L * 0.75, R * 0.45, 0, 0, Math.PI * 2)
-  c.fill()
-  if (sp.id === 'badut') {
-    c.fillStyle = '#fff'
-    for (const sx of [-4, 4]) c.fillRect(sx * k - 1.5, -R * 0.9, 3 * k, R * 1.8)
-  }
-  if (sp.id === 'buntal' && puff > 0.3) {
-    c.fillStyle = '#b8964a'
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2
-      c.fillRect(Math.cos(a) * (L + 1) - 1, Math.sin(a) * (R + 1) - 1, 2, 2)
-    }
-  }
-  // sirip atas
-  c.fillStyle = sp.id === 'emas' ? '#ff9f1c' : sp.color
-  c.beginPath()
-  c.moveTo(-3 * k, -R + 1)
-  c.lineTo(3 * k, -R - 5 * k)
-  c.lineTo(6 * k, -R + 2)
-  c.fill()
-  // mata
-  const e = Math.max(0.8, k * 0.8)
-  c.fillStyle = '#fff'
-  c.beginPath()
-  c.arc(L * 0.55, -R * 0.2, 2.6 * e, 0, Math.PI * 2)
-  c.fill()
-  c.fillStyle = '#2b1d1a'
-  c.beginPath()
-  c.arc(L * 0.6, -R * 0.2, 1.4 * e, 0, Math.PI * 2)
-  c.fill()
-  if (sp.id === 'emas') {
-    // gulungan film nyangkut di sirip + kilau
-    c.fillStyle = '#3a3a44'
-    c.beginPath()
-    c.arc(1 * k, -R - 4 * k, 4.5, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = '#c9ccd6'
-    c.fillRect(1 * k - 1, -R - 4 * k - 1, 2, 2)
-    const tw = (Math.sin(t * 5) + 1) / 2
-    c.fillStyle = `rgba(255,255,255,${0.4 + tw * 0.6})`
-    c.fillRect(L * 0.1, -R * 0.6, 2, 2)
-    c.fillRect(-L * 0.4, R * 0.1, 2, 2)
-  }
-  c.restore()
-}
 
 function drawScene(c: CanvasRenderingContext2D, s: State, clock: number) {
   // langit
@@ -385,6 +276,7 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
   const [mode, setMode] = useState<Mode>('intro')
   const [, setTick] = useState(0)
   const [book, setBook] = useState(false)
+  const bk = useGame((g) => g.fishBook)
   const st = useRef<State>({
     mode: 'intro',
     t: 0,
@@ -392,7 +284,7 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
     hx: 0,
     hy: 0,
     hdepth: 0,
-    fish: spawn(),
+    fish: story ? spawnStory() : spawnFree(),
     hunter: null,
     nibbles: 0,
     nextNibble: 0,
@@ -506,7 +398,13 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
       f.flee = 0
       f.puff = 0
     })
-    if (s.fish.filter((f) => f.sp.id !== 'bot').length < 6) s.fish = spawn()
+    if (s.fish.filter((f) => f.sp.id !== 'bot').length < 6) s.fish = story ? spawnStory() : spawnFree()
+    else if (!story) {
+      // satu ikan berenang pergi, satu datang: isi laut selalu berubah tiap lemparan
+      const i = s.fish.findIndex((f) => f.sp.id !== 'bot')
+      s.fish.splice(i, 1)
+      s.fish.push(place(rollFish(odds())))
+    }
     go('aim')
   }
 
@@ -679,6 +577,9 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
             const fish = useGame.getState().stats.fish + 1
             useGame.getState().stat({ fish })
             if (fish >= 10) earn('fish10')
+            if (!story && sp.rarity === 'langka') useGame.getState().addCoins(1)
+            if (isNew && fishKinds(useGame.getState().fishBook) === FISH.length) earnExtra('angler')
+            progress('ikan')
           }
           snd.splash()
           setTimeout(() => (sp.id === 'emas' || isNew ? snd.fanfare() : snd.good()), 220)
@@ -878,12 +779,13 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
                   ? 'awas, mau meronta…'
                   : 'tahan untuk menggulung'
               : ''
-  const bk = readBook()
+  const kinds = fishKinds(bk)
+  const luck = odds()
   return (
     <div className="fish">
       <div className="fish-hud">
         <span>
-          {story ? (s.special ? 'target: Si Emas ★' : `pemanasan ${Math.min(s.caught, 2)}/2`) : `buku ikan ${Object.keys(bk).length}/${SPECIES.length}`}
+          {story ? (s.special ? 'target: Si Emas ★' : `pemanasan ${Math.min(s.caught, 2)}/2`) : `buku ikan ${kinds}/${FISH.length}`}
           {s.special && story && <i className="fish-bait"> · umpan udang</i>}
         </span>
         <span className={'fish-status' + (mode === 'bite' || s.fstate === 'pull' ? ' hot' : '')}>{status}</span>
@@ -934,12 +836,17 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
         <div className="fish-card low">
           <b>
             dapat {last.sp.name}!{last.isNew && <i className="fish-new">baru!</i>}
+            {last.sp.id !== 'bot' && (
+              <i className="fish-rar" style={{ background: RARITY[last.sp.rarity].color }}>
+                {RARITY[last.sp.rarity].name}
+              </i>
+            )}
           </b>
           <p>
             {last.sp.id !== 'bot' && <>{last.cm} cm · </>}
-            {last.sp.note}
+            {!story && gotEmas ? 'ikan legenda desa. dia mampir menyapa lagi!' : last.sp.note}
           </p>
-          {last.sp.id !== 'bot' && <p className="fish-treat">+1 camilan kucing untuk Choco & Cotton</p>}
+          {last.sp.id !== 'bot' && <p className="fish-treat">+1 camilan kucing untuk Choco & Cotton{!story && last.sp.rarity === 'langka' ? ' · +1 hati bonus' : ''}</p>}
           {giveBait && <p className="fish-gift">Kakek memberimu umpan udang spesial. lempar sejauh-jauhnya ke tempat Si Emas!</p>}
           {story && gotEmas ? (
             <button className="px-btn primary" onClick={onDone}>
@@ -961,16 +868,28 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
       {book && (
         <div className="fish-bookpage" role="dialog" aria-label="buku ikan">
           <div className="fish-bookhead">
-            <b>Buku Ikan</b>
+            <b>
+              Buku Ikan {kinds}/{FISH.length} <small>{angler(kinds)}</small>
+            </b>
             <button className="px-btn primary" onClick={() => setBook(false)}>
               tutup
             </button>
           </div>
+          {!story && (
+            <p className="fish-luck">
+              peluang hari ini: jarang {Math.round(luck.jarang * 100)}% · langka {Math.round(luck.langka * 100)}% (naik dari streak misi & bond kucing)
+            </p>
+          )}
           <div className="fish-bookgrid">
             {SPECIES.map((sp) => (
               <div key={sp.id} className={'fish-entry' + (sp.id in bk ? '' : ' unknown')}>
                 <FishIcon sp={sp} known={sp.id in bk} />
                 <b>{sp.id in bk ? sp.name : '???'}</b>
+                {sp.id !== 'bot' && (
+                  <i className="fish-rar" style={{ background: RARITY[sp.rarity].color }}>
+                    {RARITY[sp.rarity].name}
+                  </i>
+                )}
                 <span>{sp.id in bk ? (sp.id === 'bot' ? 'ketemu' : `terbesar ${bk[sp.id]} cm`) : 'belum ditemukan'}</span>
               </div>
             ))}
@@ -979,21 +898,4 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
       )}
     </div>
   )
-}
-
-function FishIcon({ sp, known }: { sp: Sp; known: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    const c = ref.current!.getContext('2d')!
-    c.clearRect(0, 0, 80, 48)
-    drawFish(c, { sp }, 40, 26, 1, 0, sp.id === 'emas' ? 1.5 : sp.id === 'bot' ? 1.6 : 1.9 / Math.max(1, sp.size))
-    if (!known) {
-      // siluet untuk yang belum ditemukan
-      c.globalCompositeOperation = 'source-in'
-      c.fillStyle = 'rgba(59,42,74,.35)'
-      c.fillRect(0, 0, 80, 48)
-      c.globalCompositeOperation = 'source-over'
-    }
-  }, [sp, known])
-  return <canvas ref={ref} width={80} height={48} className="fish-icon" />
 }

@@ -1,19 +1,43 @@
 import * as THREE from 'three'
 
+// Tone mapping Neutral bawaan mengurangi kanal terkecil ("toe" F90): warna jenuh kehilangan birunya dan
+// jadi NEON (rumput #86c652 tampil #7db21d, terukur di screenshot iter1). Toe dihapus: warna cel tampil
+// persis seperti di palet, kompresi highlight tetap ada. Berlaku untuk OutputPass & mode ringan.
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment
+  .replace('float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;', 'float offset = x * 0.0;')
+  .replace('const float StartCompression = 0.8 - 0.04;', 'const float StartCompression = 0.86;')
+
 // Semua objek memakai material toon. Gaya "lukisan hangat" (ala film animasi) dipasang sekali
 // di prototype MeshToonMaterial, jadi berlaku untuk SEMUA material toon (termasuk JSX & clone):
 // - ramp cahaya lembut, bayangan bernada biru-ungu (bukan abu), sisi terang sedikit keemasan
 // - sapuan kuas halus (noise world-space) di warna dasar
 // - rim light hangat di tepi benda
 // - "tembus pandang" berpola dither untuk benda di antara kamera dan pemain (pohon, atap)
+// Gaya "cel anime bersih" (pass 11 Des 2026): ramp tiga tingkat yang TEGAS — gelap / tengah / terang —
+// dengan transisi sangat tipis (1 texel dari 64, jadi terminator tetap halus di layar, tidak bergerigi).
+// x = dot(N,L)*0.5+0.5 → <0.47 bayangan, 0.5–0.6 pita tengah tipis (ciri cel anime), >0.63 terang.
+function celRamp(levels: [number, number][], n = 64) {
+  const data = new Uint8Array(n * 4)
+  for (let i = 0; i < n; i++) {
+    const x = (i + 0.5) / n
+    let v = levels[0][1]
+    for (const [at, val] of levels) if (x >= at) v = val
+    const b = Math.round(v * 255)
+    data.set([b, b, b, 255], i * 4)
+  }
+  const t = new THREE.DataTexture(data, n, 1, THREE.RGBAFormat)
+  t.minFilter = t.magFilter = THREE.LinearFilter
+  t.needsUpdate = true
+  return t
+}
 let ramp: THREE.DataTexture | null = null
 function gradient() {
   if (ramp) return ramp
-  const v = [96, 98, 108, 150, 222, 242, 252, 255]
-  const data = new Uint8Array(v.flatMap((x) => [x, x, x, 255]))
-  ramp = new THREE.DataTexture(data, v.length, 1, THREE.RGBAFormat)
-  ramp.minFilter = ramp.magFilter = THREE.LinearFilter
-  ramp.needsUpdate = true
+  ramp = celRamp([
+    [0, 0.4],
+    [0.48, 0.74],
+    [0.6, 1],
+  ])
   return ramp
 }
 
@@ -34,9 +58,19 @@ export const PAINT = {
   uPlayer: { value: new THREE.Vector3(0, -99, 0) },
   uCut: { value: 0 },
   uRim: { value: new THREE.Color('#ffd9a8') },
-  uShade: { value: new THREE.Color().setRGB(0.8, 0.84, 1.03, THREE.LinearSRGBColorSpace) }, // pengali warna bayangan
+  uShade: { value: new THREE.Color().setRGB(0.74, 0.86, 1.12, THREE.LinearSRGBColorSpace) }, // pengali warna bayangan (biru-ungu bersih, bukan abu)
   uWindT: { value: 0 }, // jam angin (dedaunan bergoyang), diperbarui Stage tiap frame
   uCloud: { value: 0 }, // kekuatan bayangan awan yang berjalan di atas pulau (0 di dalam rumah)
+}
+
+// Masker untuk pass garis tepi (Post.tsx), ditulis ke alpha framebuffer: dedaunan menulis 0.8
+// supaya hanya siluetnya yang digaris. Harus 1 saat menggambar langsung ke kanvas (mode ringan),
+// karena alpha kanvas terlihat oleh halaman.
+export const INK_MASK = { value: 1 }
+export const INK_NONE = { value: 1 } // tanpa garis sama sekali (helai rumput lebih tipis dari 1 px → garisnya jadi bintik)
+export function setInkMask(on: boolean) {
+  INK_MASK.value = on ? 0.8 : 1
+  INK_NONE.value = on ? 0 : 1
 }
 
 const PARS = /* glsl */ `
@@ -44,6 +78,7 @@ uniform vec3 uPlayer;
 uniform float uCut;
 uniform vec3 uRim;
 uniform vec3 uShade;
+uniform float uSoft;
 uniform float uWindT;
 uniform float uCloud;
 varying vec3 vWPos;
@@ -72,9 +107,10 @@ const CUT = /* glsl */ `if ( uCut > 0.5 && vWPos.y > 0.3 ) {
 
 function paint(this: THREE.MeshToonMaterial, shader: THREE.WebGLProgramParametersWithUniforms) {
   Object.assign(shader.uniforms, PAINT)
+  // kelembutan bayangan per material (uniform, jadi tetap satu program): dunia 0, kain/rambut/kucing 0.5,
+  // kulit 0.8 — wajah tidak jadi cokelat keruh saat matahari di belakang tokoh
+  shader.uniforms.uSoft = { value: (this.userData.soft as number | undefined) ?? (this.userData.clean ? 0.5 : 0) }
   const cut = !this.userData.noCut
-  // permukaan "bersih" (tokoh, kain, papan cat): tanpa sapuan noise supaya tidak tampak kotor
-  const clean = !!this.userData.clean
   const wind = (this.userData.wind as number | undefined) ?? 0
   const WIND = wind
     ? `vec4 mvPosition = vec4( transformed, 1.0 );
@@ -102,6 +138,12 @@ function paint(this: THREE.MeshToonMaterial, shader: THREE.WebGLProgramParameter
 	#endif
 	vWPos = ( modelMatrix * pw ).xyz;`,
     )
+  if (this.userData.noCrease || this.userData.noInk) {
+    shader.uniforms.uInkMask = this.userData.noInk ? INK_NONE : INK_MASK
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uInkMask;')
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n\tgl_FragColor.a = uInkMask;')
+  }
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', '#include <common>\n' + PARS)
     .replace(
@@ -113,30 +155,30 @@ function paint(this: THREE.MeshToonMaterial, shader: THREE.WebGLProgramParameter
       : ''
   }`,
     )
-    .replace(
-      '#include <color_fragment>',
-      clean
-        ? '#include <color_fragment>'
-        : `#include <color_fragment>
-	float bn = pNoise( vWPos.xz * 1.6 + vWPos.y * 0.8 ) * 0.6 + pNoise( vWPos.xz * 5.5 - vWPos.y * 2.7 ) * 0.4;
-	diffuseColor.rgb *= 0.965 + bn * 0.065;`,
-    )
+    // (pass cel: noise "sapuan kuas" di warna dasar dihapus — permukaan cel anime rata & bersih)
     .replace(
       '#include <opaque_fragment>',
       `float dLum = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) ) + 1e-3;
 	float oLum = dot( outgoingLight - totalEmissiveRadiance, vec3( 0.299, 0.587, 0.114 ) );
 	float lit = clamp( oLum / dLum, 0.0, 2.0 );
-	float sh = 1.0 - smoothstep( 0.7, 1.1, lit );
-	// bayangan bernada dingin, sisi terang bernada hangat
-	outgoingLight *= mix( vec3( 1.035, 1.0, 0.94 ), uShade, sh * 0.85 );
-	// bayangan awan lembut yang bergerak perlahan melintasi pulau
+	// batas terang/bayangan tegas (termasuk bayangan shadow map): sisi bayangan diberi warna
+	// biru-ungu bersih, sisi terang sedikit hangat — bukan abu kotor
+	float sw = max( fwidth( lit ) * 1.5, 0.02 );
+	float sh = 1.0 - smoothstep( 0.8 - sw, 0.8 + sw, lit );
+	outgoingLight *= mix( vec3( 1.03, 1.0, 0.95 ), mix( uShade, vec3( 1.26, 1.17, 1.16 ), uSoft ), sh );
+	// bayangan awan bertepi tegas yang bergerak perlahan melintasi pulau
 	if ( uCloud > 0.001 ) {
-		vec2 cp = vWPos.xz * 0.035 + vec2( uWindT * 0.012, uWindT * 0.006 );
-		float cn = pNoise( cp ) * 0.65 + pNoise( cp * 2.3 + 4.0 ) * 0.35;
-		outgoingLight *= 1.0 - smoothstep( 0.52, 0.7, cn ) * 0.16 * uCloud;
+		vec2 cp = vWPos.xz * 0.03 + vec2( uWindT * 0.012, uWindT * 0.006 );
+		float cn = pNoise( cp ) * 0.7 + pNoise( cp * 2.1 + 4.0 ) * 0.3;
+		float cw = max( fwidth( cn ), 0.004 );
+		outgoingLight *= mix( vec3( 1.0 ), uShade * 0.92, smoothstep( 0.62 - cw, 0.62 + cw, cn ) * 0.5 * uCloud );
 	}
-	float rim = pow( 1.0 - clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 ), 3.0 );
-	outgoingLight += rim * uRim * diffuseColor.rgb * 0.32 * ( 1.0 - sh * 0.6 );
+	// rim cel: garis cahaya tipis bertepi tegas di siluet sisi terang (bukan kilau plastik melebar).
+	// Permukaan menghadap atas (tanah, lantai, meja) tidak diberi rim.
+	float fres = 1.0 - clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 );
+	float up = dot( normal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );
+	float rim = smoothstep( 0.68, 0.74, fres ) * ( 1.0 - smoothstep( 0.35, 0.7, up ) );
+	outgoingLight += rim * uRim * diffuseColor.rgb * 0.3 * ( 1.0 - sh );
 	#include <opaque_fragment>`,
     )
 }
@@ -161,7 +203,8 @@ export function cuttable(m: THREE.MeshBasicMaterial) {
   return m
 }
 THREE.MeshToonMaterial.prototype.customProgramCacheKey = function (this: THREE.MeshToonMaterial) {
-  return 'paint3' + (this.userData.noCut ? 'n' : '') + (this.userData.clean ? 'c' : '') + (this.userData.wind ? 'w' + this.userData.wind : '')
+  // (sejak pass cel, material "clean" & biasa memakai shader yang sama → satu program, bukan dua)
+  return 'cel1' + (this.userData.noCut ? 'n' : '') + (this.userData.noCrease || this.userData.noInk ? 'c' : '') + (this.userData.wind ? 'w' + this.userData.wind : '')
 }
 
 const cache = new Map<string, THREE.MeshToonMaterial>()
@@ -192,6 +235,7 @@ export function toonSoft(color: string, glow = 0) {
   if (!m) {
     m = new THREE.MeshToonMaterial({ color, gradientMap: gradientSoft() })
     m.userData.clean = true
+    m.userData.soft = 0.8
     // sedikit cahaya dari dalam supaya kulit tetap hangat & bening di sisi gelap
     if (glow) {
       m.emissive = new THREE.Color(color)
@@ -203,14 +247,15 @@ export function toonSoft(color: string, glow = 0) {
 }
 
 // Material toon bersih untuk tokoh & kain: ramp tiga tingkat yang lembut, tanpa noise sapuan.
+// tokoh & kain: dua tingkat tegas (bayangan lebih terang dari dunia supaya wajah/gaun tetap bersih)
 let rampClean: THREE.DataTexture | null = null
 function gradientClean() {
   if (rampClean) return rampClean
-  const v = [150, 156, 166, 196, 232, 246, 252, 255, 255, 255]
-  const data = new Uint8Array(v.flatMap((x) => [x, x, x, 255]))
-  rampClean = new THREE.DataTexture(data, v.length, 1, THREE.RGBAFormat)
-  rampClean.minFilter = rampClean.magFilter = THREE.LinearFilter
-  rampClean.needsUpdate = true
+  rampClean = celRamp([
+    [0, 0.6],
+    [0.5, 0.84],
+    [0.58, 1],
+  ])
   return rampClean
 }
 const cleanCache = new Map<string, THREE.MeshToonMaterial>()
@@ -255,55 +300,86 @@ export function toonMap(map: THREE.Texture, color = '#ffffff') {
   return new THREE.MeshToonMaterial({ color, map, gradientMap: gradient() })
 }
 
-// Rumput bertekstur halus: bercak terang/gelap + helai kecil.
+// Permukaan rumput cel: hijau segar (warna diukur dari konsep #3: terang #9ec454–#abcc59, bayangan
+// #51823d) dengan petak dua-nada bertepi halus + goresan helai pendek yang jarang & rapi.
 export function grassCanvas() {
+  const S = 512
   const c = document.createElement('canvas')
-  c.width = c.height = 256
+  c.width = c.height = S
   const x = c.getContext('2d')!
-  x.fillStyle = '#95c262'
-  x.fillRect(0, 0, 256, 256)
+  x.fillStyle = '#8fbf58'
+  x.fillRect(0, 0, S, S)
   let s = 7
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
-  for (let i = 0; i < 26; i++) {
-    x.fillStyle = r() < 0.5 ? 'rgba(178,210,96,.3)' : 'rgba(88,129,87,.2)'
-    const px = r() * 256
-    const py = r() * 256
-    const rad = 14 + r() * 30
-    for (const [ox, oy] of [[0, 0], [256, 0], [-256, 0], [0, 256], [0, -256]]) {
-      x.beginPath()
-      x.ellipse(px + ox, py + oy, rad, rad * 0.7, 0, 0, Math.PI * 2)
-      x.fill()
-    }
+  const wrap = (draw: (ox: number, oy: number) => void) => {
+    for (const ox of [0, S, -S]) for (const oy of [0, S, -S]) draw(ox, oy)
   }
-  for (let i = 0; i < 260; i++) {
-    x.strokeStyle = r() < 0.6 ? 'rgba(88,135,80,.45)' : 'rgba(214,232,150,.55)'
-    x.lineWidth = 1.5
-    const px = r() * 256
-    const py = r() * 256
-    x.beginPath()
-    x.moveTo(px, py)
-    x.lineTo(px + (r() - 0.5) * 3, py - 3 - r() * 4)
-    x.stroke()
+  // petak lebar terang/teduh (kontras kecil)
+  for (let i = 0; i < 16; i++) {
+    x.fillStyle = r() < 0.5 ? 'rgba(158,202,98,.5)' : 'rgba(120,174,80,.42)'
+    const [px, py, rad, k] = [r() * S, r() * S, 34 + r() * 62, 0.5 + r() * 0.35]
+    wrap((ox, oy) => {
+      x.beginPath()
+      x.ellipse(px + ox, py + oy, rad, rad * k, 0, 0, Math.PI * 2)
+      x.fill()
+    })
+  }
+  // goresan helai: V kecil
+  x.lineCap = 'round'
+  for (let i = 0; i < 90; i++) {
+    x.strokeStyle = r() < 0.55 ? 'rgba(98,154,70,.6)' : 'rgba(186,220,124,.7)'
+    x.lineWidth = 2
+    const [px, py, h] = [r() * S, r() * S, 5 + r() * 6]
+    wrap((ox, oy) => {
+      x.beginPath()
+      x.moveTo(px + ox - 3, py + oy - h)
+      x.lineTo(px + ox, py + oy)
+      x.lineTo(px + ox + 3.5, py + oy - h * 0.8)
+      x.stroke()
+    })
   }
   return c
 }
 
-// Jalan tanah padat dengan kerikil kecil.
+// Jalan tanah cokelat muda (konsep: #ebbe8d terang, #d7aa7b tengah): bercak halus + bintik kecil.
+// Batu aslinya geometri (Paths.tsx), jadi teksturnya sengaja tenang.
 export function pathCanvas() {
+  const S = 256
   const c = document.createElement('canvas')
-  c.width = c.height = 128
+  c.width = c.height = S
   const x = c.getContext('2d')!
-  x.fillStyle = '#e8cfa4'
-  x.fillRect(0, 0, 128, 128)
+  x.fillStyle = '#d3a673'
+  x.fillRect(0, 0, S, S)
   let s = 11
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
-  for (let i = 0; i < 70; i++) {
-    x.fillStyle = r() < 0.4 ? 'rgba(192,133,82,.4)' : r() < 0.6 ? 'rgba(168,159,145,.55)' : 'rgba(255,248,231,.6)'
-    x.beginPath()
-    x.ellipse(r() * 128, r() * 128, 1 + r() * 2.2, 0.8 + r() * 1.6, r() * 3, 0, Math.PI * 2)
-    x.fill()
+  const blob = (n: number, r0: number, r1: number, pick: () => string) => {
+    for (let i = 0; i < n; i++) {
+      x.fillStyle = pick()
+      const [px, py, a, b, rot] = [r() * S, r() * S, r0 + r() * r1, 0.5 + r() * 0.4, r() * 3]
+      for (const ox of [0, S, -S])
+        for (const oy of [0, S, -S]) {
+          x.beginPath()
+          x.ellipse(px + ox, py + oy, a, a * b, rot, 0, Math.PI * 2)
+          x.fill()
+        }
+    }
   }
+  blob(12, 16, 30, () => (r() < 0.5 ? 'rgba(224,184,134,.5)' : 'rgba(194,146,98,.35)'))
+  blob(34, 1.2, 2.4, () => (r() < 0.5 ? 'rgba(160,112,72,.6)' : 'rgba(240,212,170,.75)'))
   return c
+}
+
+// satu gambar jalan untuk semua pulau (tiap jalan hanya beda pengulangan)
+let pathTex: THREE.Texture | null = null
+export function pathTexture(rx: number, rz: number) {
+  if (!pathTex) {
+    pathTex = canvasTexture(pathCanvas())
+    pathTex.wrapS = pathTex.wrapT = THREE.RepeatWrapping
+  }
+  const t = pathTex.clone()
+  t.repeat.set(rx, rz)
+  t.needsUpdate = true
+  return t
 }
 
 export function canvasTexture(c: HTMLCanvasElement) {

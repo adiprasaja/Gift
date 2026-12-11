@@ -6,6 +6,8 @@ const KEY = 'gift-lite-2'
 localStorage.removeItem('gift-lite')
 if (q.has('full')) localStorage.removeItem(KEY)
 export const TOUCH = matchMedia('(pointer: coarse)').matches
+// tablet (iPad): layar sentuh besar, GPU jauh lebih kuat dari HP → detail yang terlihat di layar besar tetap penuh
+export const TABLET = TOUCH && Math.min(screen.width, screen.height) >= 700
 export const LITE = q.has('lite') || localStorage.getItem(KEY) === '1'
 
 // grafis gagal: simpan mode ringan lalu muat ulang (sekali saja, supaya tidak berputar terus)

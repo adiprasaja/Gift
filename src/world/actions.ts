@@ -12,6 +12,9 @@ import { showBanner } from '../banner'
 import { toast } from '../toast'
 import { burst, lockShake } from './fx'
 import type { KitchenResult } from '../apps/Bakery'
+import { giveSticker, progress } from '../daily'
+import { bouquetText, cakeText, ensureOrders, nextOrder, ordersOpen, type Shop } from '../orders'
+import { earnExtra } from '../stickers'
 import { HEARTS, spotOf, TOYS, toysGot, type SpotId } from './layout'
 
 type G = ReturnType<typeof useGame.getState>
@@ -203,6 +206,11 @@ export function interact(id: SpotId) {
           earn('courier')
         })
       } else if (!g.flower) g.show('florist')
+      else if (ordersOpen(g)) {
+        ensureOrders()
+        const o = useGame.getState().orders.melati!
+        say([['melati', `Ada pesanan dari ${o.who}: ${bouquetText(o)}. Mau bantu rangkai?`]], () => useGame.getState().show('florist'))
+      }
       else say(STORY.floristAgain, () => useGame.getState().show('florist'))
       return
     case 'mochi':
@@ -225,6 +233,12 @@ export function interact(id: SpotId) {
           useGame.getState().set({ errand: 'roti' })
           snd.pickup()
         })
+        return
+      }
+      if (g.reels.includes('roti') && ordersOpen(g)) {
+        ensureOrders()
+        const o = useGame.getState().orders.roti!
+        say([['roti', `Pas sekali! ${o.who} pesan ${cakeText(o)}. Dapurnya siap, masak bebas juga boleh.`]], () => useGame.getState().show('bakery'))
         return
       }
       say(g.reels.includes('roti') ? STORY.rotiFree : g.flags.includes('roti') ? STORY.rotiAgain : STORY.rotiFirst, () => {
@@ -311,15 +325,52 @@ export function finishBakery(r: KitchenResult) {
   g.show(null)
   // stiker dapur
   const recipes = g.stats.recipes.includes(r.recipe) ? g.stats.recipes : [...g.stats.recipes, r.recipe]
-  g.stat({ recipes })
+  const kind = r.frost ? `${r.recipe}:${r.frost}` : ''
+  g.stat({ recipes, ...(kind && !g.stats.cakes.includes(kind) ? { cakes: [...g.stats.cakes, kind] } : {}) })
+  progress('kue')
   if (r.recipe === 'bolu' && r.stars >= 3) setTimeout(() => earn('chef3'), 600)
   if (recipes.length >= 3) setTimeout(() => earn('chefAll'), 900)
+  if (r.order) return finishOrder('roti', r.stars)
   if (g.reels.includes('roti')) {
     setTimeout(() => toast(STORY.rotiServed(r.stars)), 300)
     return
   }
   if (r.recipe === 'bolu') g.set({ cake: r.design })
   setTimeout(() => say(STORY.rotiDone(r.stars), () => gainReel('roti')), 500)
+}
+// Buket jadi (untuk Galih maupun pelanggan): catat variasi bunga + kertas
+export function noteBouquet(flower: string, paper: string) {
+  const g = useGame.getState()
+  const k = `${flower}:${paper}`
+  if (!g.stats.bouquets.includes(k)) g.stat({ bouquets: [...g.stats.bouquets, k] })
+  progress('buket')
+}
+// Pesanan pelanggan selesai: hadiah, lalu pesanan baru langsung dibacakan.
+const THANKS = ['Wah, persis seperti yang dipesan!', 'Cepat sekali! Pelanggannya pasti senang.', 'Cantiknya… langsung aku antar, ya.', 'Terima kasih! Tokoku jadi ramai berkat kamu.']
+export function finishOrder(shop: Shop, stars: number) {
+  useGame.getState().show(null)
+  const coins = Math.max(1, Math.min(3, stars))
+  useGame.getState().addCoins(coins)
+  nextOrder(shop)
+  const { orders } = useGame.getState()
+  // tiap pesanan ke-5 ada bonus stiker
+  const bonus = orders.total % 5 === 0 ? giveSticker('harian', 2, `pesanan-${orders.seed}-${orders.total}`) : null
+  if (orders.total >= 5) earnExtra('order5')
+  if (orders.total >= 25) earnExtra('order25')
+  snd.fanfare()
+  fxAt(shop === 'roti' ? 'roti' : 'florist', 1)
+  progress('pesanan')
+  const next = shop === 'roti' ? cakeText(orders.roti!) : bouquetText(orders.melati!)
+  const who = orders[shop]!.who
+  setTimeout(
+    () =>
+      say([
+        [shop, pick(THANKS)],
+        ['narrator', `Kamu dapat ${coins} hati bonus${bonus ? ` dan ${bonus}` : ''}. (${orders.total} pesanan selesai)`],
+        [shop, `Eh, ada pesanan baru dari ${who}: ${next}. Mampir lagi kalau sempat, ya!`],
+      ]),
+    500,
+  )
 }
 export function finishFishing() {
   const g = useGame.getState()
@@ -355,10 +406,18 @@ export function chatMe() {
   toast(`Galih: ${pick(STORY.meLater)}`)
 }
 
+// hati harian (misi) setelah 8 hati cerita habis: hanya menghitung misi
+export function collectDailyHeart(i: number) {
+  progress('hati')
+  snd.pickup()
+  snd.sparkle()
+  burst(HEARTS[i][0], 0.8, HEARTS[i][1])
+}
 export function collectHeart(i: number) {
   const g = useGame.getState()
   if (g.hearts.includes(i)) return
   g.collect(i)
+  progress('hati')
   snd.pickup()
   snd.sparkle()
   burst(HEARTS[i][0], 0.8, HEARTS[i][1])

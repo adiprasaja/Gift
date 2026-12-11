@@ -2,9 +2,39 @@ import { EVIDENCE, flowerOf, PLACES, SECRETS } from '../content'
 import { allReels, allSolved, useGame } from '../store'
 import { HEARTS, LAYOUT, SECRET_AT, TOYS, toysGot, where } from '../world/layout'
 import { STICKERS } from '../stickers'
+import { Icon, type IconName } from '../ui/icons'
+import { useJournalTab, type JournalTab } from '../ui/journalTab'
+import { IkanPage, KoleksiPage, MisiPage, PesananPage } from './JournalPages'
+
+const TABS: [JournalTab, string, IconName][] = [
+  ['cerita', 'Cerita', 'journal'],
+  ['misi', 'Misi', 'target'],
+  ['ikan', 'Buku Ikan', 'fish'],
+  ['pesanan', 'Pesanan', 'bag'],
+  ['koleksi', 'Koleksi', 'star'],
+]
+export default function Journal({ now }: { now: string | null }) {
+  const tab = useJournalTab((t) => t.tab)
+  const unseen = useGame((s) => !s.daily.seen)
+  return (
+    <>
+      <div className="jt" role="tablist">
+        {TABS.map(([id, name, icon]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} data-sfx="open" onClick={() => useJournalTab.setState({ tab: id })}>
+            <Icon name={icon} size={19} /> {name}
+            {id === 'misi' && unseen && <i className="dot" aria-hidden />}
+          </button>
+        ))}
+      </div>
+      <div className="jt-page" key={tab} role="tabpanel">
+        {tab === 'cerita' ? <Story now={now} /> : tab === 'misi' ? <MisiPage /> : tab === 'ikan' ? <IkanPage /> : tab === 'pesanan' ? <PesananPage /> : <KoleksiPage />}
+      </div>
+    </>
+  )
+}
 
 // Jurnal petualangan: semua tujuan dan kemajuannya, supaya cerita yang bercabang tetap jelas.
-export default function Journal({ now }: { now: string | null }) {
+function Story({ now }: { now: string | null }) {
   const g = useGame()
   const cotton =
     g.mochi === 'unknown'

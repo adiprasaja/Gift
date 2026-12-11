@@ -1,0 +1,703 @@
+/* ==========================================================================
+   Mekanik endless: HUD misi, halaman Jurnal, nota pesanan, rekor arcade, pose, aksesori.
+   Memakai variabel & bahasa visual buku cerita dari polish.css (dimuat setelahnya).
+   ========================================================================== */
+
+/* --- HUD desa ------------------------------------------------------------- */
+.app .mission-chip,
+.app .order-chip {
+  position: absolute;
+  z-index: 6;
+  right: calc(var(--edge-r) + 80px);
+  top: calc(var(--edge-t) + 54px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 5px 14px 5px 10px;
+  font: 800 14.5px/1 var(--head-font);
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 2px solid var(--ui-line);
+  border-radius: 999px;
+  box-shadow: var(--ui-shadow-sm);
+  transition: transform 0.12s var(--ease-back);
+}
+.app .mission-chip:active,
+.app .order-chip:active {
+  transform: scale(0.94);
+}
+.app .mission-chip .ico {
+  color: var(--ui-rose);
+}
+.app .mission-chip.ok > .ico {
+  color: var(--ui-leaf);
+}
+.app .mission-chip em {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 7px;
+  font-style: normal;
+  color: #b4541a;
+  border-left: 1.5px solid rgba(62, 39, 35, 0.16);
+}
+.app .mission-chip em .ico {
+  color: #e2711d;
+  --icon-fill: #ffc857;
+}
+.app .mission-chip .dot {
+  position: absolute;
+  top: -3px;
+  right: 4px;
+  width: 13px;
+  height: 13px;
+  background: var(--ui-rose);
+  border: 2px solid #fff8e7;
+  border-radius: 50%;
+}
+.app .order-chip {
+  top: calc(var(--edge-t) + 106px);
+  right: var(--edge-r);
+  max-width: 264px;
+  font: 600 12.5px/1.3 var(--body-font);
+  text-align: left;
+  border-radius: 14px;
+}
+.app .order-chip .ico {
+  color: var(--ui-rose);
+}
+.app .order-chip b {
+  display: block;
+}
+/* kartu titipan cerita turun sedikit, supaya tidak menempel di tombol misi */
+.app .errand-chip {
+  top: calc(var(--edge-t) + 106px) !important;
+}
+@media (orientation: portrait) {
+  .app .mission-chip {
+    top: calc(var(--edge-t) + 106px);
+  }
+  .app .order-chip,
+  .app .errand-chip {
+    top: calc(var(--edge-t) + 158px) !important;
+  }
+}
+
+/* --- Jurnal bertab -------------------------------------------------------- */
+.app .app-journal {
+  width: min(100%, 860px);
+  height: min(100%, 700px);
+}
+.app .app-journal .rw-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.jt {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 2px solid var(--ui-line);
+}
+.jt button {
+  position: relative;
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 6px 12px;
+  font: 800 15px/1 var(--head-font);
+  color: var(--ui-ink-soft);
+  background: rgba(139, 94, 60, 0.1);
+  border: 2px solid transparent;
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+}
+.jt button.on {
+  color: var(--ui-ink);
+  background: #fffdf6;
+  border-color: var(--ui-line);
+  box-shadow: 0 2px 0 #fffdf6;
+}
+.jt button.on .ico {
+  color: var(--ui-rose);
+}
+.jt .dot {
+  width: 9px;
+  height: 9px;
+  background: var(--ui-rose);
+  border-radius: 50%;
+}
+.jt-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px;
+  background: #fffdf6;
+}
+
+.jp {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(100%, 720px);
+  margin-inline: auto;
+  font-family: var(--body-font);
+  color: var(--ui-ink);
+}
+.jp h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 8px;
+  font: 800 17px/1.2 var(--head-font);
+}
+.jp h3 > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.jp h3 small {
+  font: 700 13px/1.2 var(--body-font);
+  color: var(--ui-ink-soft);
+}
+.jp-lead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: 14.5px;
+}
+.jp-lead > b {
+  font: 800 23px/1.1 var(--head-font);
+}
+.jp-lead > span b {
+  font-weight: 800;
+  color: var(--ui-rose);
+}
+.jp-note {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ui-ink-soft);
+}
+.jp-bar {
+  display: block;
+  flex: 1;
+  height: 12px;
+  min-height: 12px;
+  overflow: hidden;
+  background: rgba(62, 39, 35, 0.11);
+  border-radius: 999px;
+}
+.jp > .jp-bar {
+  flex: none;
+}
+.jp-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(180deg, #ffd978, #f2a93b);
+  border-radius: inherit;
+  transition: width 0.4s var(--ease-out);
+}
+.jp-empty {
+  align-items: center;
+  padding: 60px 20px;
+  text-align: center;
+}
+.jp-empty .ico {
+  color: var(--ui-rose);
+}
+.jp-empty b {
+  font: 800 20px/1.2 var(--head-font);
+}
+.jp-empty p {
+  max-width: 38ch;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* misi */
+.ms-list,
+.kl-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ms-list li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 2px;
+  border-top: 1.5px dashed rgba(139, 94, 60, 0.35);
+}
+.ms-list li:first-child {
+  border-top: 0;
+}
+.ms-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  color: var(--ui-rose);
+  background: #ffe9d8;
+  border-radius: 15px;
+}
+.ms-list li.ok .ms-ico {
+  color: #fff;
+  background: var(--ui-leaf);
+}
+.ms-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13.5px;
+  color: var(--ui-ink-soft);
+}
+.ms-main b {
+  font: 800 17px/1.2 var(--head-font);
+  color: var(--ui-ink);
+}
+.ms-prog {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 340px;
+}
+.ms-prog em {
+  font: 800 13.5px/1 var(--head-font);
+  color: var(--ui-ink);
+}
+.ms-list li.ok .jp-bar i {
+  background: linear-gradient(180deg, #a3cc85, var(--ui-leaf));
+}
+.ms-gift {
+  flex: none;
+  width: 112px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+  color: #a8731f;
+  --icon-fill: #ffd978;
+}
+.ms-gift small {
+  font: 700 12.5px/1.25 var(--body-font);
+}
+.ms-list li.ok .ms-gift {
+  color: #4c7a3f;
+  --icon-fill: #cfe6bd;
+}
+.ms-chest {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  color: #7a4a12;
+  background: #ffefbd;
+  border-radius: 16px;
+}
+.ms-chest.ok {
+  color: #2f5a2a;
+  background: #def0cf;
+}
+.ms-chest div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+.ms-chest b {
+  font: 800 16.5px/1.2 var(--head-font);
+}
+.ms-streak h3 .ico {
+  color: #e2711d;
+  --icon-fill: #ffc857;
+}
+.ms-stamps {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+.ms-stamps span {
+  display: grid;
+  place-items: center;
+  height: 50px;
+  font: 800 16px/1 var(--head-font);
+  color: #8f7c6e;
+  border: 2px dashed rgba(139, 94, 60, 0.4);
+  border-radius: 14px;
+}
+.ms-stamps .gold {
+  color: #b87918;
+  --icon-fill: #ffe9a8;
+}
+.ms-stamps .on {
+  color: #fff;
+  background: #e8843c;
+  border: 2px solid #b4541a;
+}
+.ms-stamps .gold.on {
+  background: #f2b632;
+  border-color: #a8731f;
+  --icon-fill: #fff6d6;
+}
+.ms-streak p {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  color: var(--ui-ink-soft);
+}
+
+/* buku ikan */
+.fish-rar {
+  display: inline-block;
+  padding: 2px 9px 3px;
+  font: 800 12px/1.3 var(--head-font) !important;
+  font-style: normal;
+  color: #fff;
+  border-radius: 999px;
+}
+.jp-fish {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 10px;
+}
+.app .fish-entry {
+  border: 2px solid rgba(62, 39, 35, 0.3);
+  border-radius: 14px;
+}
+.app .jp-fish .fish-entry {
+  gap: 3px;
+  padding: 10px 8px;
+}
+.app .jp-fish .fish-entry b {
+  font: 800 15px/1.2 var(--head-font);
+}
+.app .jp-fish .fish-entry span {
+  font-size: 12.5px;
+}
+.app .jp-fish .fish-entry.unknown {
+  color: #6f6259;
+}
+.app .jp-fish .fish-entry small {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.app .jp-fish .fish-icon {
+  width: 110px;
+  height: 66px;
+}
+.fish-bookhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.fish-luck {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+/* nota pesanan */
+.order-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  color: var(--ui-ink);
+  background: #fff3c9;
+  border: 2px dashed #c98f2c;
+  border-radius: 16px;
+}
+.order-card > i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  color: #fff8e7;
+  background: var(--ui-rose);
+  border-radius: 14px;
+}
+.order-card > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font: 600 14.5px/1.35 var(--body-font);
+}
+.order-card b {
+  font: 800 16px/1.2 var(--head-font);
+}
+.order-card small {
+  font-size: 12.5px;
+  color: #7a5a24;
+}
+.order-card .px-btn {
+  flex: none;
+  min-height: 46px;
+}
+.od-row {
+  display: flex;
+  flex-direction: column;
+}
+.od-drop {
+  align-self: flex-end;
+  min-height: 44px;
+  margin-top: 8px;
+}
+.fl-order {
+  margin: 0;
+  padding: 9px 16px;
+  font: 700 14.5px/1.35 var(--body-font);
+  text-align: center;
+  color: var(--ui-ink);
+  background: #fff3c9;
+  border: 2px dashed #c98f2c;
+  border-radius: 14px;
+}
+
+/* koleksi */
+.kl-list li {
+  display: grid;
+  grid-template-columns: 28px 112px 1fr 48px;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 9px 2px;
+  border-top: 1.5px dashed rgba(139, 94, 60, 0.35);
+}
+.kl-list li:first-child {
+  border-top: 0;
+}
+.kl-list .ico {
+  color: var(--ui-rose);
+}
+.kl-list b,
+.kl-list em {
+  font: 800 16px/1.2 var(--head-font);
+}
+.kl-list em {
+  text-align: right;
+}
+.kl-list small {
+  grid-column: 2 / -1;
+  font-size: 13px;
+  color: var(--ui-ink-soft);
+}
+.kl-list li.ok .jp-bar i {
+  background: linear-gradient(180deg, #a3cc85, var(--ui-leaf));
+}
+.kl-gifts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.kl-gifts div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 6px;
+  text-align: center;
+  color: #6f6259;
+  background: rgba(62, 39, 35, 0.06);
+  border-radius: 14px;
+}
+.kl-gifts div.ok {
+  color: var(--ui-ink);
+  background: #ffe3e8;
+}
+.kl-gifts .ok .ico {
+  color: var(--ui-rose);
+}
+.kl-gifts b {
+  font: 800 13.5px/1.2 var(--head-font);
+}
+.kl-gifts small {
+  font-size: 12px;
+  line-height: 1.25;
+}
+.kl-coins h3 .ico {
+  color: var(--ui-rose);
+}
+.kl-coins > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.kl-coins .px-btn {
+  flex: 1 1 200px;
+  min-height: 46px;
+}
+.app .app-journal .stk-n,
+.app .app-journal .stk.got .stk-n {
+  font-size: 11.5px;
+}
+.app .app-journal .stk:not(.got) .stk-n {
+  opacity: 0.8;
+}
+
+/* --- arcade --------------------------------------------------------------- */
+.arcade-hud {
+  align-items: center;
+  gap: 8px;
+}
+.arc-lives i {
+  font-style: normal;
+  color: #ff6b8a;
+}
+.arc-lives i.off {
+  color: rgba(255, 255, 255, 0.25);
+}
+.arcade-card p.arc-rec {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+  padding: 8px 0;
+  border-block: 1.5px dashed rgba(62, 39, 35, 0.3);
+}
+.arc-rec span {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+}
+.arc-rec b {
+  font: 800 21px/1.15 var(--head-font);
+  color: var(--px-pink-deep);
+}
+.arcade-card p.arc-mission {
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #6b4310;
+  background: #ffe9a8;
+  border-radius: 999px;
+}
+.arcade-card p.arc-mission.ok {
+  color: #2f5a2a;
+  background: #def0cf;
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  .arcade-card p.arc-rec {
+    padding: 3px 0;
+  }
+  .arc-rec span {
+    font-size: 10px;
+  }
+  .arc-rec b {
+    font-size: 15px;
+  }
+}
+
+/* --- photobooth & menu kucing -------------------------------------------- */
+.booth-poses,
+.cm-wear {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+}
+.booth-poses button,
+.cm-wear button {
+  min-height: 44px;
+  padding: 6px 13px;
+  font: 800 13.5px/1.1 var(--head-font);
+  color: var(--ui-ink);
+  background: #fff;
+  border: 2px solid var(--ui-line);
+  border-radius: 12px;
+}
+.booth-poses button.on,
+.cm-wear button.on {
+  background: var(--ui-sun-2);
+  border-color: #8a5a1c;
+}
+.booth-poses button:disabled,
+.cm-wear button:disabled {
+  color: #6f6259;
+  background: rgba(62, 39, 35, 0.07);
+  border-style: dashed;
+}
+.booth-guide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+/* pratinjau dibatasi supaya tombol jepret tetap terlihat tanpa menggulir di iPad */
+.booth-view {
+  width: min(100%, max(260px, calc((100dvh - 430px) * 4 / 3)));
+}
+.fish-card .fish-rar {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.booth-tip {
+  margin: 0;
+  font-size: 13.5px;
+  text-align: center;
+}
+.cm-wear {
+  margin-top: 8px;
+}
+.cm-wear button {
+  flex: 1;
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .jt button {
+    min-height: 44px;
+  }
+  .jt-page {
+    padding: 12px 14px;
+  }
+}
+@media (max-width: 620px) {
+  .jt button {
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .kl-gifts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ms-gift {
+    width: 76px;
+  }
+  .order-card {
+    flex-wrap: wrap;
+  }
+  .order-card .px-btn {
+    flex: 1 1 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jp-bar i {
+    transition: none;
+  }
+}

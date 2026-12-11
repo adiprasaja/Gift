@@ -10,6 +10,8 @@ import { burst } from './fx'
 import { nav } from './nav'
 import { TOYS, toyFlag, toysGot, type ToyId } from './layout'
 import { toon } from './toon'
+import { LIVE } from './batch'
+import { StaticBatch } from './StaticBatch'
 
 // "Bangunkan Cotton": tiga barang kesukaan Cotton tersebar di taman bunga.
 // Muncul setelah Bu Melati bercerita (mochi = 'lost'), diambil cukup dengan berjalan mendekat.
@@ -105,8 +107,10 @@ function Toy({ i }: { i: number }) {
     return new THREE.CanvasTexture(c)
   }, [])
   return (
-    <group ref={ref} position={[x, 0.3, z]} visible={false}>
-      <ToyModel id={t.id} />
+    <group ref={ref} position={[x, 0.3, z]} visible={false} userData={LIVE}>
+      <StaticBatch>
+        <ToyModel id={t.id} />
+      </StaticBatch>
       <sprite ref={glow} scale={[0.9, 0.9, 1]}>
         <spriteMaterial map={tex} transparent depthWrite={false} opacity={0.6} />
       </sprite>

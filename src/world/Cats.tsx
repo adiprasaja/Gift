@@ -1,6 +1,6 @@
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import { earn } from '../stickers'
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { STORY } from '../content'
 import { talking, useDialog } from '../dialog'
@@ -11,51 +11,38 @@ import { toast } from '../toast'
 import { closeCatMenu, openCatMenu, useCatMenu, type CatAct, type CatId } from '../catmenu'
 import { showBanner } from '../banner'
 import { snd } from '../audio'
-import { Blob, ink as inkHull } from './Chibi'
+import { catModel, type CatLook, type CatPart } from './catModel'
+import { Blob, outline } from './Chibi'
+import { skinRigid } from './batch'
+import { announceGifts, type WearId } from '../bond'
+import { progress } from '../daily'
+import { wearPart } from './catWear'
 import { burst } from './fx'
 import { HEARTS, MOCHI_HIDE, TOYS, toyFlag, type Scene } from './layout'
 import { findPath, nav, resolve, walkTo } from './nav'
-import { toon, toonClean } from './toon'
+import { INK_NONE, toon, toonClean } from './toon'
 import { ToyModel } from './Toys'
 
 // Kucing dari bentuk dasar. Menghadap +z saat rotation.y = 0.
 export type Pose = 'sit' | 'sleep' | 'walk' | 'play' | 'roll' | 'eat' | 'stretch' | 'rub'
-interface CatLook {
-  fur: string
-  dark: string // belang / ujung ekor
-  belly: string
-  ear: string
-  collar: string
-  stripes?: boolean
-  socks?: boolean // kaki putih
-  fluffy?: boolean // bulu dada & ekor mengembang
-}
 // Choco: kucing oren belang berkalung biru. Cotton: kucing putih berbulu tebal berkalung pink.
-export const OYEN: CatLook = { fur: '#f29a3f', dark: '#c96a1f', belly: '#fff1dc', ear: '#ffb7a3', collar: '#4f9fe0', stripes: true, socks: true }
-export const MOCHI: CatLook = { fur: '#fbfaf7', dark: '#ece6de', belly: '#ffffff', ear: '#ffb7c5', collar: '#ff7fa8', fluffy: true }
+export const OYEN: CatLook = { fur: '#f3b467', dark: '#bd6c2c', belly: '#fff0d6', ear: '#f59a90', collar: '#4f9fe0', iris: '#e8a51e', stripes: true, socks: true }
+export const MOCHI: CatLook = { fur: '#e8eeff', dark: '#d3daee', belly: '#eff3ff', ear: '#f7a3ad', collar: '#ff7fa8', iris: '#3f9fe2', fluffy: true }
 
-// karakter kini berproporsi anak (±1.3 m): kucing setinggi lutut
-const CAT_K = 0.7
+// skala kucing terhadap tokoh (±1.3 m): mengikuti konsep #3, kucing duduk ±58% tinggi tokoh supaya
+// Choco & Cotton terbaca jelas di sampingnya (dulu setinggi lutut dan hilang di balik gaun)
+const CAT_SCALE = { choco: 1.12, cotton: 1.08 }
 
-function CatBody({ look, pose, speed }: { look: CatLook; pose: Pose; speed: () => number }) {
+function CatBody({ look, pose, speed, wear = null }: { look: CatLook; pose: Pose; speed: () => number; wear?: WearId | null }) {
   const tail = useRef<(THREE.Group | null)[]>([])
   const head = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
   const legs = useRef<(THREE.Group | null)[]>([])
   const eyes = useRef<THREE.Group>(null)
   const ph = useRef(Math.random() * 10)
-  const fur = toonClean(look.fur)
-  const dark = toonClean(look.dark)
-  const belly = toonClean(look.belly)
-  const ear = toonClean(look.ear)
-  const ink = toonClean('#2b1d1a')
-  const shine = toon('#ffffff', { emissive: '#ffffff' })
-  const nose = toonClean('#f08a9a')
-  const collar = toonClean(look.collar)
-  const bell = toon('#ffd166', { emissive: '#b8860b' })
-  const whisker = toonClean(look.fluffy ? '#d9d2c8' : '#fff6ea')
   const sleep = pose === 'sleep'
   const sit = pose === 'sit' || pose === 'play' || pose === 'eat'
+  const m = catModel(look, sleep ? 'sleep' : sit ? 'sit' : 'stand')
   const roll = useRef<THREE.Group>(null)
   useFrame(({ clock }, dt) => {
     const t = clock.elapsedTime
@@ -106,185 +93,77 @@ function CatBody({ look, pose, speed }: { look: CatLook; pose: Pose; speed: () =
                 : Math.sin(t * 0.6 + 1) * 0.05
       if (pose === 'rub') head.current.rotation.z = Math.sin(t * 4.5) * 0.35
     }
-    if (eyes.current) eyes.current.scale.y = sleep ? 0.12 : (t + look.fur.length) % 4 < 0.12 ? 0.1 : 1
+    if (eyes.current) eyes.current.scale.y = sleep ? 0.12 : (t + (look.fluffy ? 1.7 : 0)) % 4 < 0.12 ? 0.1 : 1
   })
-  const headPos: [number, number, number] = sleep ? [0.03, 0.16, 0.2] : sit ? [0, 0.44, 0.07] : [0, 0.37, 0.21]
-  const tailBase: [number, number, number] = sleep ? [0, 0.1, -0.16] : [0, sit ? 0.1 : 0.2, sit ? -0.12 : -0.2]
-  // ruas ekor: sudut awal tiap ruas (x = naik/turun) sesuai pose
   // ekor tegak saat menggosok/menggeliat (senang)
-  const segs = sleep ? [1.55, 0.25, 0.25, 0.2] : sit ? [1.75, 0.45, 0.4, 0.3] : pose === 'rub' || pose === 'stretch' ? [2.75, 0.15, 0.1, -0.35] : [2.0, 0.35, 0.3, 0.2]
-  const tailR = look.fluffy ? 0.04 : 0.028
+  const segs = pose === 'rub' || pose === 'stretch' ? [2.75, 0.15, 0.1, -0.35] : m.tailAngles
+  // badan, kaki, kepala & ruas ekor digambar sebagai satu kulit (bulu) + satu garis tepi; mata & kumis tetap sendiri
+  useLayoutEffect(() => {
+    const root = roll.current!
+    const skin = skinRigid(root, m, new THREE.Sphere(new THREE.Vector3(0, 0.3, 0), 0.75), (x) => x.material === eyeMaterial() || !!x.userData.wear)
+    for (const s of skin.sources) s.visible = false
+    root.add(...skin.meshes)
+    return () => {
+      root.remove(...skin.meshes)
+      for (const s of skin.sources) s.visible = true
+      skin.dispose()
+    }
+  }, [m])
+  let tailNode: React.ReactNode = null
+  for (let i = segs.length - 1; i >= 0; i--) {
+    tailNode = (
+      <group ref={(g) => void (tail.current[i] = g)} rotation={[segs[i], 0, 0]}>
+        <CatMesh part={m.tail[i]} />
+        {tailNode && <group position={[0, -0.09, 0]}>{tailNode}</group>}
+      </group>
+    )
+  }
   return (
     <group ref={roll}>
       <group ref={body}>
-        {/* badan */}
-        <mesh
-          material={fur}
-          position={[0, sleep ? 0.11 : sit ? 0.18 : 0.21, sit ? -0.04 : 0]}
-          rotation={[sit ? -0.75 : 0, 0, 0]}
-          scale={sleep ? [1.25, 0.6, 1.15] : [0.9, 0.85, 1.25]}
-          castShadow
-        >
-          <sphereGeometry args={[0.17, 18, 14]} />
-        </mesh>
-        {/* garis tepi kartun */}
-        <mesh
-          material={inkHull('#4a2e2a')}
-          position={[0, sleep ? 0.11 : sit ? 0.18 : 0.21, sit ? -0.04 : 0]}
-          rotation={[sit ? -0.75 : 0, 0, 0]}
-          scale={sleep ? [1.32, 0.66, 1.21] : [0.96, 0.91, 1.31]}
-        >
-          <sphereGeometry args={[0.17, 14, 10]} />
-        </mesh>
-        {!sleep && (
-          <mesh material={belly} position={[0, sit ? 0.19 : 0.17, sit ? 0.08 : 0.07]} scale={[0.62, 0.75, 0.8]}>
-            <sphereGeometry args={[0.13, 14, 10]} />
-          </mesh>
-        )}
-        {look.fluffy && !sleep && (
-          // bulu dada mengembang
-          <group position={[0, sit ? 0.3 : 0.28, sit ? 0.1 : 0.16]}>
-            {[
-              [0, 0, 0, 0.075],
-              [-0.06, -0.02, -0.01, 0.06],
-              [0.06, -0.02, -0.01, 0.06],
-              [0, -0.06, 0.01, 0.055],
-            ].map(([x, y, z, r], i) => (
-              <mesh key={i} material={belly} position={[x, y, z]}>
-                <icosahedronGeometry args={[r, 1]} />
-              </mesh>
-            ))}
+        <CatMesh part={m.body} shadow />
+        {m.legs.map((l, i) => (
+          <group key={i} ref={(g) => void (legs.current[i] = g)} position={m.legPos[i]}>
+            <CatMesh part={l} />
           </group>
-        )}
-        {look.stripes &&
-          [-0.08, 0, 0.08].map((z, i) => (
-            <mesh
-              key={i}
-              material={dark}
-              position={[0, sleep ? 0.2 : sit ? 0.33 : 0.35, z - (sit ? 0.1 : 0)]}
-              rotation={[sit ? -0.75 : 0, 0, Math.PI / 2]}
-              scale={[1, 1, 0.6]}
-            >
-              <capsuleGeometry args={[0.018, 0.15, 2, 6]} />
-            </mesh>
-          ))}
-        {/* kaki */}
-        {!sleep &&
-          (
-            [
-              [-0.075, 0.09],
-              [0.075, 0.09],
-              [-0.075, -0.1],
-              [0.075, -0.1],
-            ] as const
-          ).map(([x, z], i) => (
-            <group key={i} ref={(g) => void (legs.current[i] = g)} position={[x, 0.12, sit && i > 1 ? -0.07 : z]}>
-              <mesh material={fur} position={[0, -0.05, 0]}>
-                <capsuleGeometry args={[0.034, sit && i > 1 ? 0.02 : 0.07, 3, 8]} />
-              </mesh>
-              {/* telapak */}
-              <mesh material={look.socks ? belly : fur} position={[0, -0.1, 0.012]} scale={[1, 0.7, 1.2]}>
-                <sphereGeometry args={[0.038, 8, 6]} />
-              </mesh>
-            </group>
-          ))}
-        {/* kalung + lonceng */}
-        {!sleep && (
-          <group position={sit ? [0, 0.35, 0.06] : [0, 0.3, 0.15]} rotation={[sit ? 0.15 : 1.0, 0, 0]}>
-            <mesh material={collar}>
-              <torusGeometry args={[0.085, 0.017, 6, 18]} />
-            </mesh>
-            <mesh material={bell} position={[0, -0.09, 0.025]}>
-              <sphereGeometry args={[0.025, 8, 6]} />
-            </mesh>
+        ))}
+        <group ref={head} position={m.headPos} rotation={[0, sleep ? 0.4 : 0, sleep ? 0.5 : 0]}>
+          <CatMesh part={m.head} shadow />
+          {/* hadiah bond: hanya ada kalau dipakaikan pemain */}
+          {wear && <mesh geometry={wearPart(wear).g} material={furMaterial()} userData={WEAR} castShadow raycast={noRay} />}
+          {wear && wearPart(wear).ink && <mesh geometry={wearPart(wear).ink} material={outline()} userData={WEAR} raycast={noRay} />}
+          <mesh geometry={m.whiskers} material={whiskerMaterial()} renderOrder={1} raycast={noRay} />
+          <group ref={eyes} position={[0, 0.005, 0.146]}>
+            <mesh geometry={m.eyes.g} material={eyeMaterial()} />
           </group>
-        )}
-        {/* kepala */}
-        <group ref={head} position={headPos} rotation={[0, sleep ? 0.4 : 0, sleep ? 0.5 : 0]}>
-          <mesh material={fur} scale={[1.12, 0.95, 1]} castShadow>
-            <sphereGeometry args={[0.14, 18, 14]} />
-          </mesh>
-          <mesh material={inkHull('#4a2e2a')} scale={[1.18, 1.01, 1.06]}>
-            <sphereGeometry args={[0.14, 14, 10]} />
-          </mesh>
-          {/* pipi berbulu */}
-          {[-1, 1].map((sx) => (
-            <mesh key={sx} material={look.fluffy ? belly : fur} position={[0.11 * sx, -0.045, 0.03]} scale={[1, 0.8, 0.9]}>
-              <icosahedronGeometry args={[0.06, 1]} />
-            </mesh>
-          ))}
-          {/* moncong */}
-          {[-1, 1].map((sx) => (
-            <mesh key={sx} material={belly} position={[0.026 * sx, -0.045, 0.115]} scale={[1, 0.8, 0.8]}>
-              <sphereGeometry args={[0.035, 10, 8]} />
-            </mesh>
-          ))}
-          {[-1, 1].map((s) => (
-            <group key={s} position={[0.08 * s, 0.115, -0.005]} rotation={[0, 0, -0.28 * s]}>
-              <mesh material={fur}>
-                <coneGeometry args={[0.055, 0.11, 4]} />
-              </mesh>
-              <mesh material={ear} position={[0, -0.008, 0.022]} scale={0.6}>
-                <coneGeometry args={[0.055, 0.11, 4]} />
-              </mesh>
-            </group>
-          ))}
-          <group ref={eyes} position={[0, 0.015, 0.118]}>
-            {[-1, 1].map((s) => (
-              <group key={s} position={[0.052 * s, 0, 0]}>
-                <mesh material={ink} scale={[0.85, 1.2, 0.5]}>
-                  <sphereGeometry args={[0.024, 10, 8]} />
-                </mesh>
-                <mesh material={shine} position={[0.007, 0.01, 0.011]}>
-                  <sphereGeometry args={[0.007, 6, 4]} />
-                </mesh>
-              </group>
-            ))}
-          </group>
-          <mesh material={nose} position={[0, -0.022, 0.14]} rotation={[Math.PI, 0, 0]} scale={[1, 0.7, 0.6]}>
-            <coneGeometry args={[0.016, 0.02, 3]} />
-          </mesh>
-          {/* kumis */}
-          {[-1, 1].map((sx) =>
-            [-0.012, 0.01].map((dy, k) => (
-              <mesh key={`${sx}${k}`} material={whisker} position={[0.09 * sx, -0.045 + dy, 0.12]} rotation={[0, 0, (k ? 0.12 : -0.12) * sx]}>
-                <boxGeometry args={[0.1, 0.004, 0.004]} />
-              </mesh>
-            )),
-          )}
-          {look.stripes && (
-            <>
-              {[-0.035, 0, 0.035].map((x, i) => (
-                <mesh key={i} material={dark} position={[x, 0.11, 0.07]} rotation={[0.5, 0, 0]}>
-                  <boxGeometry args={[0.016, 0.01, 0.05]} />
-                </mesh>
-              ))}
-            </>
-          )}
         </group>
-        {/* ekor berruas */}
-        <group position={tailBase}>
-          {(() => {
-            let node: React.ReactNode = (
-              <mesh material={look.fluffy ? belly : dark} position={[0, -0.075, 0]}>
-                <sphereGeometry args={[tailR * 1.15, 8, 6]} />
-              </mesh>
-            )
-            for (let i = segs.length - 1; i >= 0; i--) {
-              node = (
-                <group ref={(g) => void (tail.current[i] = g)} rotation={[segs[i], 0, 0]}>
-                  <mesh material={fur} position={[0, -0.04, 0]}>
-                    <capsuleGeometry args={[tailR * (1 - i * 0.08), 0.06, 3, 6]} />
-                  </mesh>
-                  <group position={[0, -0.08, 0]}>{node}</group>
-                </group>
-              )
-            }
-            return node
-          })()}
-        </group>
+        <group position={m.tailPos}>{tailNode}</group>
       </group>
     </group>
+  )
+}
+
+// satu bagian kucing = mesh berwarna per-verteks + garis tepi (hull) tanpa bayangan
+let furMat: THREE.MeshToonMaterial | null = null
+function furMaterial() {
+  if (furMat) return furMat
+  furMat = toonClean('#ffffff').clone()
+  furMat.vertexColors = true
+  furMat.userData.noCrease = true // sudah punya hull; pass layar cukup menandai siluet luarnya
+  return furMat
+}
+let eyeMat: THREE.MeshBasicMaterial | null = null
+const eyeMaterial = () => (eyeMat ??= new THREE.MeshBasicMaterial({ vertexColors: true }))
+let whiskerMat: THREE.MeshBasicMaterial | null = null
+const whiskerMaterial = () => (whiskerMat ??= new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, opacity: 0.8 }))
+const noRay = () => null
+const WEAR = { wear: true } // tidak ikut digabung ke kulit kucing
+function CatMesh({ part, shadow = false }: { part: CatPart; shadow?: boolean }) {
+  return (
+    <>
+      <mesh geometry={part.g} material={furMaterial()} castShadow={shadow} />
+      {part.ink && <mesh geometry={part.ink} material={outline()} raycast={noRay} />}
+    </>
   )
 }
 
@@ -303,7 +182,7 @@ export function Cat({
 }) {
   return (
     <group position={position} rotation={[0, rotation, 0]} scale={scale}>
-      <Blob size={0.6} />
+      <Blob size={0.66} />
       <CatBody look={look} pose={pose} speed={() => 0} />
     </group>
   )
@@ -368,6 +247,14 @@ function Bubble({ kind, y }: { kind: () => BubbleKind; y: number }) {
   const zs = useRef<(THREE.Sprite | null)[]>([])
   const zMats = useMemo(() => [0, 1].map(() => new THREE.SpriteMaterial({ map: zTexture(), transparent: true, depthWrite: false })), [])
   const mat = useMemo(() => new THREE.SpriteMaterial({ transparent: true, depthWrite: false }), [])
+  useMemo(() => {
+    for (const m of [mat, ...zMats]) {
+      m.blendSrc = THREE.SrcAlphaFactor
+      m.blendDst = THREE.OneMinusSrcAlphaFactor
+      m.blendSrcAlpha = THREE.ZeroFactor
+      m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+    }
+  }, [mat, zMats])
   const last = useRef<BubbleKind>(null)
   useFrame(({ clock }) => {
     const sp = ref.current
@@ -381,10 +268,14 @@ function Bubble({ kind, y }: { kind: () => BubbleKind; y: number }) {
       }
     }
     sp.visible = !!k
+    // alpha layar dibuat 0 di balik balon = pass garis tepi tidak menggambar garis benda di belakangnya
+    // (hanya saat pass itu jalan; mode ringan menggambar langsung ke kanvas)
+    const masked = INK_NONE.value === 0
+    for (const m of [mat, ...zMats]) m.blending = masked ? THREE.CustomBlending : THREE.NormalBlending
     const t = clock.elapsedTime
     sp.position.y = y + Math.sin(t * 3) * 0.04
     const pop = k === '!' || k === '♥' ? 1 + Math.max(0, Math.sin(t * 6)) * 0.08 : 1
-    sp.scale.setScalar(0.42 * pop)
+    sp.scale.setScalar(0.36 * pop)
     zs.current.forEach((z, i) => {
       if (!z) return
       z.visible = k === 'z'
@@ -460,6 +351,28 @@ function faceTo(a: Agent, x: number, z: number, dt: number) {
 
 function behindPlayer(side: number, back = 1.0): [number, number] {
   return [nav.pos.x - Math.sin(nav.heading) * back + Math.cos(nav.heading) * side, nav.pos.z - Math.cos(nav.heading) * back - Math.sin(nav.heading) * side]
+}
+
+// Pemain berhenti: kucing menyusul lalu duduk mengapit pemain, sedikit di depannya & menoleh ke arah
+// yang sama (komposisi konsep #3), bukan menumpuk di belakang gaun. Mengembalikan true kalau sedang
+// ditangani di sini; false = pemain berjalan, pakai logika ikut biasa.
+// Desa: dilihat dari depan, Choco di kiri & Cotton di kanan (persis konsep). Rumah: sisi dibalik,
+// mengikuti titik masuknya di pintu supaya tidak terdorong ke dinding.
+const SIDE = { village: { choco: -1, cotton: 1 }, room: { choco: 1, cotton: -1 } }
+const spot = new THREE.Vector3()
+function sitBeside(a: Agent, scene: Scene, who: CatId, dt: number) {
+  if (nav.speed > 0.1) return false
+  const [x, z] = behindPlayer(SIDE[scene][who] * 0.84, -0.22)
+  spot.set(x, 0, z)
+  resolve(spot, scene, 0.22)
+  const d = Math.hypot(spot.x - a.x, spot.z - a.z)
+  if (d > 0.3 || (a.path.length && d > 0.1)) steer(a, scene, spot.x, spot.z, dt, d > 3 ? 4 : 2.4)
+  else {
+    a.v *= 0.8
+    a.path = []
+    faceTo(a, nav.pos.x + Math.sin(nav.heading) * 1.15, nav.pos.z + Math.cos(nav.heading) * 1.15, dt)
+  }
+  return true
 }
 
 // Keadaan kucing disimpan di luar React supaya tetap ada saat adegan berganti.
@@ -638,6 +551,8 @@ function tapCat(e: ThreeEvent<MouseEvent>, a: Agent, cat: CatId) {
   if (e.delta > 10 || talking()) return
   const g = useGame.getState()
   if ((g.phase !== 'world' && g.phase !== 'interior') || g.overlay) return
+  // finale berjalan (lampu padam, kembang api): kucing hanya ikut menonton, tidak bisa diajak main
+  if (useFinale.getState().step !== 'off') return
   if (Math.hypot(nav.pos.x - a.x, nav.pos.z - a.z) < 2.4) {
     openCatMenu(cat)
     meow(cat === 'choco' ? 1.1 : 1.4, 0.15)
@@ -650,6 +565,7 @@ function bondUp(cat: CatId, v: number) {
   const g = useGame.getState()
   const before = g.bond[cat]
   g.addBond(cat, v)
+  announceGifts(cat, g.bondMax[cat], useGame.getState().bondMax[cat])
   const after = useGame.getState().bond[cat]
   if (Math.floor(after) > Math.floor(before)) {
     snd.sparkle()
@@ -675,6 +591,7 @@ function runCat(cat: CatId, act: CatAct) {
   } else if (act === 'treat') {
     if (g.treats <= 0) return toast('camilannya habis. dapatkan lagi dari mancing di dermaga', 2600)
     g.addTreat(-1)
+    progress('camilan')
     c.eatUntil = now + 1800
     say1('♥', 2200, c)
     meow(pitch, 0.2)
@@ -702,6 +619,7 @@ function runCat(cat: CatId, act: CatAct) {
         burst(cotton.a.x, 0.5, cotton.a.z)
         toast('Cotton: (puas menerkam benang, lalu mendengkur)', 2400)
         bondUp('cotton', 0.6)
+        progress('main')
       }, 3800)
     }
   } else if (act === 'jump') {
@@ -734,6 +652,7 @@ export function Choco({ scene }: { scene: Scene }) {
   const ref = useRef<THREE.Group>(null)
   const ball = useRef<THREE.Mesh>(null)
   const [pose, setPose] = useState<Pose>('sit')
+  const wear = useGame((s) => s.wear.choco)
   useFrame(({ clock }, dtRaw) => {
     const g = ref.current
     if (!g) return
@@ -753,6 +672,14 @@ export function Choco({ scene }: { scene: Scene }) {
       }
       a.path = []
       a.gx = NaN
+      // main lempar bola tidak dibawa ke adegan lain (bolanya tertinggal di adegan lama): batalkan,
+      // dan lepaskan kunci menu supaya tombol main tidak macet "sibuk"
+      if (a.scene !== null) {
+        c.fetch = null
+        cotton.playUntil = 0
+        const m = useCatMenu.getState()
+        if (m.busy || m.cat) useCatMenu.setState({ busy: false, cat: null })
+      }
       a.scene = scene
     }
     if (c.bubble && now > c.bubbleUntil) c.bubble = null
@@ -802,6 +729,7 @@ export function Choco({ scene }: { scene: Scene }) {
           meow(1.05)
           toast('Choco membawa bolanya balik! (ekornya bergoyang-goyang)', 2400)
           bondUp('choco', 0.6)
+          progress('main')
           useCatMenu.setState({ busy: false })
         }
       }
@@ -839,7 +767,7 @@ export function Choco({ scene }: { scene: Scene }) {
         }
       } else {
         const [fx, fz] = behindPlayer(0.45, 0.95)
-        rest = pd > 1.4 ? steer(a, scene, fx, fz, dt, pd > 3 ? 3.6 : 2.6) : steer(a, scene, a.x, a.z, dt, 0)
+        if (!sitBeside(a, scene, 'choco', dt)) rest = pd > 1.4 ? steer(a, scene, fx, fz, dt, pd > 3 ? 3.6 : 2.6) : steer(a, scene, a.x, a.z, dt, 0)
       }
     } else {
       // desa. Tertinggal sangat jauh (misalnya setelah puzzle): muncul lagi di belakang pemain
@@ -866,7 +794,7 @@ export function Choco({ scene }: { scene: Scene }) {
         const dx = a.x - cotton.a.x
         const dz = a.z - cotton.a.z
         const d = Math.hypot(dx, dz) || 1
-        rest = steer(a, scene, cotton.a.x + (dx / d) * 0.42, cotton.a.z + (dz / d) * 0.42, dt, 2.6)
+        rest = steer(a, scene, cotton.a.x + (dx / d) * 0.56, cotton.a.z + (dz / d) * 0.56, dt, 2.6)
         if (rest < 0.25) {
           a.v = 0
           faceTo(a, cotton.a.x, cotton.a.z, dt * 2)
@@ -941,10 +869,10 @@ export function Choco({ scene }: { scene: Scene }) {
             }
           }
         } else {
-          const following = st.mochi === 'following' || st.mochi === 'home'
-          // berjalan di samping pemain (bukan di belakang): tidak menumpuk di depan kamera
-          const [fx, fz] = behindPlayer(following ? -1.05 : 1.0, 0.35)
-          if (pd > 1.5 || (a.path.length && pd > 1.1)) rest = steer(a, scene, fx, fz, dt, pd > 4 ? 4.2 : 3.0)
+          // berjalan di samping pemain (bukan di belakang): tidak menumpuk di depan kamera.
+          const [fx, fz] = behindPlayer(SIDE.village.choco, 0.35)
+          if (sitBeside(a, scene, 'choco', dt)) rest = 0
+          else if (pd > 1.5 || (a.path.length && pd > 1.1)) rest = steer(a, scene, fx, fz, dt, pd > 4 ? 4.2 : 3.0)
           else {
             a.v *= 0.85
             faceTo(a, nav.pos.x, nav.pos.z, dt)
@@ -988,10 +916,10 @@ export function Choco({ scene }: { scene: Scene }) {
       <mesh ref={ball} material={toon('#ff5b7f')} visible={false}>
         <sphereGeometry args={[0.11, 12, 10]} />
       </mesh>
-      <group ref={ref} onClick={(e) => tapCat(e, choco.a, 'choco')} scale={1.4 * CAT_K}>
-        <Blob size={0.6} />
-        <CatBody look={OYEN} pose={pose} speed={() => Math.min(choco.a.v / 2.6, 1)} />
-        <Bubble kind={() => choco.bubble} y={pose === 'sleep' ? 0.55 : 0.82} />
+      <group ref={ref} onClick={(e) => tapCat(e, choco.a, 'choco')} scale={CAT_SCALE.choco}>
+        <Blob size={0.66} />
+        <CatBody look={OYEN} pose={pose} speed={() => Math.min(choco.a.v / 2.6, 1)} wear={wear} />
+        <Bubble kind={() => choco.bubble} y={pose === 'sleep' ? 0.58 : 0.98} />
         {/* area ketuk yang lebih besar */}
         <mesh position={[0, 0.3, 0]} visible={false}>
           <sphereGeometry args={[0.45, 8, 6]} />
@@ -1003,8 +931,10 @@ export function Choco({ scene }: { scene: Scene }) {
 
 // Cotton: kucing putih adek. Tertidur pulas di pojok taman (mochi = 'lost') sampai dibangunkan
 // dengan tiga barang kesukaannya, lalu ikut menemani bersama Choco.
-export function Cotton() {
+export function Cotton({ scene }: { scene: Scene }) {
   const state = useGame((s) => s.mochi)
+  // di dalam rumah Cotton hanya ada kalau sudah ikut menemani (bukan saat masih tidur di taman)
+  const shown = scene === 'village' ? state !== 'unknown' : state === 'following' || state === 'home'
   const ref = useRef<THREE.Group>(null)
   const yarn = useRef<THREE.Mesh>(null)
   const props = useRef<THREE.Group>(null)
@@ -1012,6 +942,7 @@ export function Cotton() {
   const feather = useRef<THREE.Group>(null)
   const [pose, setPose] = useState<Pose>('sit')
   const was = useRef(state)
+  const wear = useGame((s) => s.wear.cotton)
   useFrame(({ clock }, dtRaw) => {
     const g = ref.current
     if (!g) return
@@ -1020,6 +951,25 @@ export function Cotton() {
     const c = cotton
     const a = c.a
     const st = useGame.getState()
+    if (a.scene !== scene) {
+      // pindah adegan: kalau sedang ikut menemani, muncul di dekat pemain (sisi seberang Choco).
+      // Di rumah kamera menghadap pemain dari arah pintu: "belakang pemain" = tepi bawah layar
+      // (Cotton terpotong), jadi di sana muncul di samping & sedikit di depan pemain.
+      if (st.mochi === 'following' || st.mochi === 'home') {
+        const [bx, bz] = scene === 'room' ? behindPlayer(-0.6, -0.25) : behindPlayer(0.8, 1.2)
+        const p = new THREE.Vector3(bx, 0, bz)
+        resolve(p, scene, 0.25)
+        a.x = p.x
+        a.z = p.z
+        a.v = 0
+      }
+      a.path = []
+      a.gx = NaN
+      // main benang / menggosok kaki tidak berlanjut di adegan baru
+      c.playUntil = 0
+      c.rubUntil = 0
+      a.scene = scene
+    }
     if (c.bubble && now > c.bubbleUntil) c.bubble = null
     if (!st.flags.includes('meet')) pollCmd() // Choco belum ada: perintah tetap dijalankan
     const cq = tickCue(now)
@@ -1073,7 +1023,7 @@ export function Cotton() {
           faceTo(a, MOCHI_HIDE[0], MOCHI_HIDE[1], dt)
         } else {
           // Choco datang, lalu saling menyundul
-          next = n === 'nuzzle' && Math.hypot(choco.a.x - a.x, choco.a.z - a.z) < 0.8 ? 'rub' : 'sit'
+          next = n === 'nuzzle' && Math.hypot(choco.a.x - a.x, choco.a.z - a.z) < 0.95 ? 'rub' : 'sit'
           faceTo(a, choco.a.x, choco.a.z, dt * 2)
         }
       } else {
@@ -1091,7 +1041,7 @@ export function Cotton() {
       if (c.bubble === 'z') c.bubble = null
       const fx = nav.pos.x + Math.sin(nav.heading) * 0.35 + Math.cos(nav.heading) * 0.2
       const fz = nav.pos.z + Math.cos(nav.heading) * 0.35 - Math.sin(nav.heading) * 0.2
-      const rest = steer(a, 'village', fx, fz, dt, 2.6)
+      const rest = steer(a, scene, fx, fz, dt, 2.6)
       next = rest > 0.2 ? 'walk' : 'rub'
       if (rest <= 0.2) faceTo(a, nav.pos.x, nav.pos.z, dt)
     } else if (playing || now < c.rollUntil || now < c.eatUntil || now < c.purrUntil) {
@@ -1105,23 +1055,48 @@ export function Cotton() {
       // menggosokkan kepala ke kaki pemain
       const fx = nav.pos.x + Math.sin(nav.heading) * 0.35
       const fz = nav.pos.z + Math.cos(nav.heading) * 0.35
-      const rest = steer(a, 'village', fx, fz, dt, 2.4)
+      const rest = steer(a, scene, fx, fz, dt, 2.4)
       next = rest > 0.2 ? 'walk' : 'rub'
       if (rest <= 0.2) faceTo(a, nav.pos.x, nav.pos.z, dt)
+    } else if (scene === 'room' && useFinale.getState().step !== 'off') {
+      // finale: duduk di samping Choco (Choco di 0,-2.25), ikut menatap layar/kembang api
+      // dan bereaksi seperti Choco: "!" sesekali saat kembang api, hati saat penutup
+      const fs = useFinale.getState().step
+      if (c.bubble === 'z') c.bubble = null
+      if (fs === 'outro' && c.bubble !== '♥') say1('♥', 99999, c)
+      else if (fs === 'show' && !c.bubble && Math.random() < dt * 0.25) say1('!', 900, c)
+      const rest = steer(a, scene, -0.85, -2.2, dt, 2.4)
+      if (rest < 0.2) faceTo(a, -0.3, -8, dt)
+      next = a.v > 0.15 ? 'walk' : 'sit'
+    } else if (scene === 'room' && st.gave) {
+      // hati "selamanya" dari penutup finale dilepas dulu, baru tidur
+      if (c.bubble === '♥' && c.bubbleUntil > now + 60000) c.bubble = null
+      // sesudah hadiah diberikan: tidur melingkar di samping kasur Choco
+      const rest = steer(a, scene, -2.45, 1.85, dt, 2.2)
+      if (rest < 0.2) {
+        next = 'sleep'
+        if (!c.bubble) say1('z', 99999, c)
+      } else next = a.v > 0.15 ? 'walk' : 'sit'
     } else {
       if (c.bubble === 'z') c.bubble = null
-      if (a.scene !== 'village') a.scene = 'village'
+      if (c.bubble === '♥' && c.bubbleUntil > now + 60000) c.bubble = null
       const pd = Math.hypot(nav.pos.x - a.x, nav.pos.z - a.z)
+      // sisi jalan Cotton: selalu seberang Choco, di desa maupun di rumah
+      const side = SIDE[scene].cotton * (scene === 'room' ? 0.5 : 0.9)
       if (pd > 7) {
-        const [bx, bz] = behindPlayer(0.5, 1.2)
+        // tertinggal jauh: muncul lagi di sisi jalannya sendiri (seberang Choco), bukan di sisi Choco
+        const [bx, bz] = behindPlayer(side, 1.2)
         const p = new THREE.Vector3(bx, 0, bz)
-        resolve(p, 'village', 0.25)
+        resolve(p, scene, 0.25)
         a.x = p.x
         a.z = p.z
         a.path = []
       }
-      const [fx, fz] = behindPlayer(0.55, 1.05)
-      if (pd > 1.5 || (a.path.length && pd > 1.1)) steer(a, 'village', fx, fz, dt, pd > 4 ? 4.2 : 3.0)
+      // di rumah Choco berjalan di sisi kanan-belakang pemain: Cotton di sisi kiri supaya tidak menumpuk
+      const [fx, fz] = behindPlayer(side, scene === 'room' ? 1.05 : 0.45)
+      if (sitBeside(a, scene, 'cotton', dt)) {
+        // sudah duduk mengapit pemain
+      } else if (pd > 1.5 || (a.path.length && pd > 1.1)) steer(a, scene, fx, fz, dt, pd > 4 ? 4.2 : 3.0)
       else {
         a.v *= 0.85
         faceTo(a, nav.pos.x, nav.pos.z, dt)
@@ -1147,10 +1122,12 @@ export function Cotton() {
     g.position.set(a.x, hop(c.jumpUntil, now) + (playing ? Math.abs(Math.sin(now / 140)) * 0.18 : 0), a.z)
     g.rotation.y = a.heading + wiggle
   })
-  if (state === 'unknown') return null
+  if (!shown) return null
   return (
     <>
-    {/* adegan bangun: tiga barang kesukaan di depan Cotton + gulungan film di tempat tidurnya */}
+    {/* adegan bangun (hanya di taman): tiga barang kesukaan di depan Cotton + gulungan film di tempat tidurnya */}
+    {scene === 'village' && (
+    <>
     <group ref={props} visible={false}>
       <group position={[NAP_TOYS.yarn[0], 0.13, NAP_TOYS.yarn[1]]} scale={0.8}>
         <ToyModel id="yarn" />
@@ -1173,17 +1150,19 @@ export function Cotton() {
         <boxGeometry args={[0.03, 0.12, 0.05]} />
       </mesh>
     </group>
+    </>
+    )}
     <group
       ref={ref}
-      scale={1.3 * CAT_K}
+      scale={CAT_SCALE.cotton}
       onClick={(e) => {
         if (state === 'lost') return
         tapCat(e, cotton.a, 'cotton')
       }}
     >
-      <Blob size={0.6} />
-      <CatBody look={MOCHI} pose={pose} speed={() => Math.min(cotton.a.v / 2.6, 1)} />
-      <Bubble kind={() => cotton.bubble} y={0.8} />
+      <Blob size={0.66} />
+      <CatBody look={MOCHI} pose={pose} speed={() => Math.min(cotton.a.v / 2.6, 1)} wear={wear} />
+      <Bubble kind={() => cotton.bubble} y={0.98} />
       <mesh ref={yarn} material={toon('#ff8fb1')} visible={false}>
         <icosahedronGeometry args={[0.08, 1]} />
       </mesh>

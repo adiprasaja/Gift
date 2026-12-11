@@ -1,6 +1,11 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { CODE, EVIDENCE, type EvidenceId, type FlowerId } from './content'
+import type { BondMax, WearId } from './bond'
+import type { DailyState } from './daily'
+import { legacyBook, type FishBook } from './fishdata'
+import type { Orders } from './orders'
+import { dayKey } from './rng'
 
 export type Phase =
   | 'start' // layar pertama, menunggu ketukan (gesture untuk audio iOS)
@@ -43,10 +48,31 @@ export interface Stats {
   jumps: number
   recipes: string[]
   hintUsed: boolean
+  cakes: string[] // variasi kue yang pernah dibuat: 'resep:krim'
+  bouquets: string[] // variasi buket: 'bunga:kertas'
+}
+// rekor per game arcade
+export interface ArcadeRec {
+  best: number
+  last: number
+  combo: number // combo terbaik
+  level: number // level tertinggi
+  plays: number
+  day: string // hari terakhir main
+  dayBest: number // skor terbaik di hari itu
+  prev: number // skor terbaik di hari main sebelumnya ("skor kemarin")
+}
+export const ARC0: ArcadeRec = { best: 0, last: 0, combo: 0, level: 0, plays: 0, day: '', dayBest: 0, prev: 0 }
+export const DAILY0: DailyState = { date: '', ids: [], prog: {}, done: [], beat: 0, chest: false, seen: false, streak: 0, best: 0, lastDate: '' }
+export const ORDERS0: Orders = { seed: '', total: 0, roti: null, melati: null, taken: null }
+// rekor versi lama disimpan di kunci localStorage sendiri
+function legacyArcade(): ArcadeRec {
+  const num = (k: string) => Number(localStorage.getItem(k) ?? 0) || 0
+  return { ...ARC0, best: num('opb-arcade-best'), combo: num('opb-arcade-combo') }
 }
 // antar pesanan: roti hangat (Pak Roti → Kakek Laut) → kerang (Kakek → Bu Melati) → pita (hadiah)
 export type Errand = null | 'roti' | 'kerang' | 'done'
-const STATS0: Stats = { fish: 0, jumps: 0, recipes: [], hintUsed: false }
+const STATS0: Stats = { fish: 0, jumps: 0, recipes: [], hintUsed: false, cakes: [], bouquets: [] }
 export type MochiState = 'unknown' | 'lost' | 'following' | 'home'
 
 interface Game {
@@ -72,6 +98,15 @@ interface Game {
   stickers: string[] // Buku Stiker (lihat stickers.ts)
   stats: Stats
   errand: Errand // side quest "Antar Pesanan"
+  // --- mekanik endless: semuanya bertahan saat cerita dimulai ulang
+  daily: DailyState
+  arcade: Record<string, ArcadeRec>
+  fishBook: FishBook
+  orders: Orders
+  coins: number // hati bonus (bukan 8 hati kecil cerita)
+  extras: string[] // stiker harian / langka / emas, terpisah dari 17 stiker cerita
+  bondMax: BondMax // bond tertinggi yang pernah dicapai: penentu hadiah
+  wear: Record<'choco' | 'cotton', WearId | null>
   go: (phase: Phase) => void
   open: (id: EvidenceId) => void
   solve: () => void
@@ -82,6 +117,8 @@ interface Game {
   collect: (i: number) => void
   addReel: (r: ReelId) => void
   addTreat: (n: number) => void
+  addCoins: (n: number) => void
+  recordArcade: (game: string, r: { score: number; combo: number; level: number }) => boolean // true = rekor baru
   addBond: (cat: 'choco' | 'cotton', v: number) => void
   stat: (p: Partial<Stats>) => void
   flag: (f: string) => void
@@ -113,6 +150,14 @@ export const useGame = create<Game>()(
       stickers: [],
       stats: STATS0,
       errand: null,
+      daily: DAILY0,
+      arcade: {},
+      fishBook: {},
+      orders: ORDERS0,
+      coins: 0,
+      extras: [],
+      bondMax: { choco: 0, cotton: 0 },
+      wear: { choco: null, cotton: null },
       go: (phase) => set({ phase, overlay: null }),
       open: (id) => set({ active: id, phase: 'puzzle', overlay: null }),
       solve: () => {
@@ -132,7 +177,34 @@ export const useGame = create<Game>()(
       set: (p) => set(p),
       stat: (p) => set((s) => ({ stats: { ...s.stats, ...p } })),
       addTreat: (n) => set((s) => ({ treats: Math.max(0, s.treats + n) })),
-      addBond: (cat, v) => set((s) => ({ bond: { ...s.bond, [cat]: Math.min(5, Math.max(0, s.bond[cat] + v)) } })),
+      addCoins: (n) => set((s) => ({ coins: Math.max(0, s.coins + n) })),
+      recordArcade: (game, r) => {
+        const a = get().arcade[game] ?? ARC0
+        const today = dayKey()
+        const same = a.day === today
+        const rec = r.score > a.best
+        set((s) => ({
+          arcade: {
+            ...s.arcade,
+            [game]: {
+              best: Math.max(a.best, r.score),
+              last: r.score,
+              combo: Math.max(a.combo, r.combo),
+              level: Math.max(a.level, r.level),
+              plays: a.plays + 1,
+              day: today,
+              dayBest: same ? Math.max(a.dayBest, r.score) : r.score,
+              prev: same ? a.prev : a.dayBest,
+            },
+          },
+        }))
+        return rec
+      },
+      addBond: (cat, v) =>
+        set((s) => {
+          const b = Math.min(5, Math.max(0, s.bond[cat] + v))
+          return { bond: { ...s.bond, [cat]: b }, bondMax: { ...s.bondMax, [cat]: Math.max(s.bondMax[cat], b) } }
+        }),
       addReel: (r) => set((s) => (s.reels.includes(r) ? s : { reels: [...s.reels, r] })),
       collect: (i) => set((s) => (s.hearts.includes(i) ? s : { hearts: [...s.hearts, i] })),
       flag: (f) => set((s) => (s.flags.includes(f) ? s : { flags: [...s.flags, f] })),
@@ -161,9 +233,30 @@ export const useGame = create<Game>()(
         stickers: s.stickers,
         stats: s.stats,
         errand: s.errand,
+        daily: s.daily,
+        arcade: s.arcade,
+        fishBook: s.fishBook,
+        orders: s.orders,
+        coins: s.coins,
+        extras: s.extras,
+        bondMax: s.bondMax,
+        wear: s.wear,
       }),
       // simpanan lama tanpa field baru: isi default
-      merge: (p, cur) => ({ ...cur, ...(p as object), stats: { ...STATS0, ...((p as { stats?: Stats })?.stats ?? {}) } }),
+      merge: (p, cur) => {
+        const o = (p ?? {}) as Partial<Game>
+        const b = o.bond ?? cur.bond
+        return {
+          ...cur,
+          ...o,
+          stats: { ...STATS0, ...o.stats },
+          daily: { ...DAILY0, ...o.daily },
+          orders: { ...ORDERS0, ...o.orders },
+          arcade: { tangkap: legacyArcade(), ...o.arcade },
+          fishBook: { ...legacyBook(), ...o.fishBook },
+          bondMax: o.bondMax ?? { choco: b.choco, cotton: b.cotton },
+        }
+      },
     },
   ),
 )

@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { earn } from '../stickers'
 import { PHOTOBOOTH } from '../content'
 import { sfx } from '../sfx'
+import { BOND_GIFTS, giftOpen, type PoseId } from '../bond'
+import { progress } from '../daily'
+import { useGame } from '../store'
+import { drawPose, POSE_TIP } from './boothPose'
 
 // Kamera depan → 3 jepretan dengan hitung mundur → photo strip yang bisa disimpan/dibagikan.
 const SHOTS = 3
@@ -19,7 +23,7 @@ function heart(c: CanvasRenderingContext2D, x: number, y: number, s: number, col
 }
 
 // Susun foto jadi strip vertikal.
-function compose(shots: HTMLCanvasElement[], frameId: FrameId) {
+function compose(shots: HTMLCanvasElement[], frameId: FrameId, pose: PoseId | null) {
   const f = FRAMES.find((x) => x.id === frameId)!
   const PW = 540
   const PH = 405
@@ -55,6 +59,7 @@ function compose(shots: HTMLCanvasElement[], frameId: FrameId) {
       sy = (s.height - sh) / 2
     }
     x.drawImage(s, sx, sy, sw, sh, M, y, PW, PH)
+    if (pose) drawPose(x, pose, M, y, PW, PH)
   })
   const fy = c.height - BOTTOM + 30
   heart(x, M + 6, fy, 7, f.ink)
@@ -106,6 +111,17 @@ export default function Photobooth() {
   const [strip, setStrip] = useState<{ url: string; blob: Blob | null } | null>(null)
   const shots = useRef<HTMLCanvasElement[]>([])
   const [flash, setFlash] = useState(false)
+  // pose kucing (hadiah bond level 2 & 4)
+  const max = useGame((s) => s.bondMax)
+  const [pose, setPose] = useState<PoseId | null>(null)
+  const guide = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const c = guide.current
+    const x = c?.getContext('2d')
+    if (!c || !x) return
+    x.clearRect(0, 0, c.width, c.height)
+    if (pose) drawPose(x, pose, 0, 0, c.width, c.height)
+  }, [pose, state])
 
   const stop = () => {
     stream.current?.getTracks().forEach((t) => t.stop())
@@ -129,8 +145,8 @@ export default function Photobooth() {
     }
   }
 
-  const finish = (list: HTMLCanvasElement[], f: FrameId) => {
-    const c = compose(list, f)
+  const finish = (list: HTMLCanvasElement[], f: FrameId, p = pose) => {
+    const c = compose(list, f, p)
     c.toBlob((b) => setStrip({ url: c.toDataURL('image/jpeg', 0.9), blob: b }), 'image/jpeg', 0.9)
     setState('done')
     setTimeout(() => earn('booth'), 800)
@@ -159,6 +175,7 @@ export default function Photobooth() {
     }
     stop()
     finish(shots.current, frame)
+    progress('foto')
   }
 
   const fromFiles = async (files: FileList | null) => {
@@ -167,11 +184,17 @@ export default function Photobooth() {
     while (list.length < SHOTS) list.push(list[list.length - 1])
     shots.current = list
     finish(list, frame)
+    progress('foto')
   }
 
   const reframe = (f: FrameId) => {
     setFrame(f)
     if (state === 'done' && shots.current.length) finish(shots.current, f)
+  }
+
+  const repose = (p: PoseId | null) => {
+    setPose(p)
+    if (state === 'done' && shots.current.length) finish(shots.current, frame, p)
   }
 
   const share = async () => {
@@ -206,6 +229,21 @@ export default function Photobooth() {
         ))}
       </div>
 
+      <div className="booth-poses" role="radiogroup" aria-label="pose">
+        <button role="radio" aria-checked={!pose} className={pose ? '' : 'on'} disabled={state === 'shooting'} onClick={() => repose(null)}>
+          polos
+        </button>
+        {BOND_GIFTS.filter((g) => g.kind === 'pose').map((g) => {
+          const open = giftOpen(g, max)
+          return (
+            <button key={g.id} role="radio" aria-checked={pose === g.id} className={pose === g.id ? 'on' : ''} disabled={!open || state === 'shooting'} onClick={() => repose(g.id as PoseId)}>
+              {open ? g.name : `🔒 ${g.cat === 'choco' ? 'Choco' : 'Cotton'} ${g.lvl}♥`}
+            </button>
+          )
+        })}
+      </div>
+      {pose && state !== 'done' && <p className="booth-tip">{POSE_TIP[pose]}</p>}
+
       {state === 'done' && strip ? (
         <>
           <img className="booth-strip" src={strip.url} alt="photo strip" />
@@ -236,6 +274,7 @@ export default function Photobooth() {
         <>
           <div className="booth-view">
             <video ref={video} playsInline muted />
+            <canvas ref={guide} width={540} height={405} className="booth-guide" aria-hidden />
             {count && <b className="booth-count">{count}</b>}
             {flash && <i className="booth-flash" />}
           </div>

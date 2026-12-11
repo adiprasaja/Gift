@@ -11,12 +11,16 @@ import { useGame } from '../store'
 import { BEDS, COTTAGES, FIELD, keepClear, LAMPS, nav, onPath, PATHS, PIER, ROTI, SCOOTER_OFF, SIGNS, STAGE_OFF, TEMPLE_OFF, TREES, WINDMILL } from './nav'
 import { daytime, mix3, num3 } from './daytime'
 import Garden, { FlowerBeds } from './Garden'
+import { Blooms, Scattered } from './Blooms'
 import { Cottage, Forest, Mill, tuftGeometry, tuftMaterial, type TreeAt, leafPuff } from './Props'
 import { Signpost } from './Beach'
 import { Island, type IslandSpec } from './Terrain'
 import { waterCanvas } from './Ambient'
 import { GrassTicker, Meadow, type GrassArea } from './Grass'
-import { canvasTexture, pathCanvas, signCanvas, toon, toonClean, toonMap } from './toon'
+import { PathEdges } from './Paths'
+import { canvasTexture, pathTexture, signCanvas, toon, toonClean, toonMap } from './toon'
+import { LIVE } from './batch'
+import { StaticBatch } from './StaticBatch'
 import { lockShake } from './fx'
 import { Swing } from './kit/Swing'
 import { KitMesh, kitMaterial } from './kit/KitMesh'
@@ -38,88 +42,20 @@ function rng(seed: number) {
 export const MAIN_ISLAND: IslandSpec = { cx: -8.8, cz: -8.8, a: 22.5, b: 22.5, n: 12, wob: 0.3, seed: 3 }
 
 function Ground() {
-  const edge = toon('#d9c7a0')
   return (
     <group>
       <Island spec={MAIN_ISLAND} rocks={44} M={320} />
       {PATHS.map(([x, z, w, l], i) => (
-        <group key={i}>
-          <mesh material={edge} position={[x, 0.006, z]} receiveShadow>
-            <boxGeometry args={[w + 0.16, 0.012, l + 0.16, Math.ceil(w), 1, Math.ceil(l)]} />
-          </mesh>
-          <PathSlab x={x} z={z} w={w} l={l} />
-        </group>
+        <PathSlab key={i} x={x} z={z} w={w} l={l} />
       ))}
-      <PathPebbles />
+      <PathEdges paths={PATHS} onPath={onPath} />
     </group>
   )
 }
 
-// Kerikil bulat di sepanjang tepi jalan: tepi jalan tidak lagi garis lurus yang kaku.
-function PathPebbles() {
-  const ref = useRef<THREE.InstancedMesh>(null)
-  const pts = useMemo(() => {
-    const out: [number, number, number, number][] = []
-    let seed = 17
-    const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
-    for (const [x, z, w, l] of PATHS) {
-      const along = l > w
-      const len = along ? l : w
-      const half = (along ? w : l) / 2
-      for (let d = -len / 2; d < len / 2; d += 0.32 + r() * 0.35) {
-        for (const sd of [-1, 1]) {
-          if (r() < 0.35) continue
-          const off = half + 0.1 + r() * 0.12
-          const px = along ? x + sd * off : x + d
-          const pz = along ? z + d : z + sd * off
-          if (onPath(px, pz, 0.05)) continue // jangan menaruh batu di persimpangan
-          out.push([px, pz, 0.05 + r() * 0.07, r()])
-        }
-      }
-    }
-    return out
-  }, [])
-  const geo = useMemo(() => new THREE.DodecahedronGeometry(1, 0), [])
-  const mat = useMemo(() => toonClean('#ffffff'), [])
-  useLayoutEffect(() => {
-    const m = ref.current
-    if (!m) return
-    const M = new THREE.Matrix4()
-    const q = new THREE.Quaternion()
-    const c = new THREE.Color()
-    const tones = ['#d9d2c6', '#c9c1b4', '#e6dfd4', '#bdb5a8']
-    pts.forEach(([x, z, sz, h], i) => {
-      q.setFromEuler(new THREE.Euler(h * 3, h * 7, h * 5))
-      M.compose(new THREE.Vector3(x, sz * 0.25, z), q, new THREE.Vector3(sz * 1.2, sz * 0.6, sz))
-      m.setMatrixAt(i, M)
-      m.setColorAt(i, c.set(tones[Math.floor(h * tones.length) % tones.length]))
-    })
-    m.instanceMatrix.needsUpdate = true
-    if (m.instanceColor) m.instanceColor.needsUpdate = true
-    m.computeBoundingSphere()
-  }, [pts])
-  return <instancedMesh ref={ref} args={[geo, mat, pts.length]} receiveShadow />
-}
-
-const pathTex = (() => {
-  let t: THREE.Texture | null = null
-  return () => {
-    if (!t) {
-      t = canvasTexture(pathCanvas())
-      t.wrapS = t.wrapT = THREE.RepeatWrapping
-    }
-    return t
-  }
-})()
-
 // Tiap jalan perlu repeat tekstur sendiri supaya kerikilnya tidak melar.
 function PathSlab({ x, z, w, l }: { x: number; z: number; w: number; l: number }) {
-  const mat = useMemo(() => {
-    const t = pathTex().clone()
-    t.repeat.set(w / 2, l / 2)
-    t.needsUpdate = true
-    return toonMap(t)
-  }, [w, l])
+  const mat = useMemo(() => toonMap(pathTexture(w / 2, l / 2)), [w, l])
   return (
     <mesh material={mat} position={[x, 0.014, z]} receiveShadow>
       <boxGeometry args={[w, 0.012, l, Math.ceil(w), 1, Math.ceil(l)]} />
@@ -131,7 +67,9 @@ function PathSlab({ x, z, w, l }: { x: number; z: number; w: number; l: number }
 // sebagian pohon bulat diganti tanaman khas desa: pisang, kamboja, kelapa
 const TREE_KINDS: TreeAt[] = TREES.map(([x, z, sc], i) => {
   const edge = x > 11 || z > 11 || x < -28 || z < -28 || (x < -13 && z < -13)
-  if (edge) return [x, z, sc, i % 3 === 0 ? 'pine' : i % 5 === 1 ? 'palm' : 'round']
+  // (konsep #3: pohon daun membulat dominan. Cemara tinggal aksen; satu tetap di samping kotak surat (i = 12),
+  // dan kelapa di samping gapura (i = 11) jadi pohon bulat supaya batangnya tidak melintang di depan pantai)
+  if (edge) return [x, z, sc, i === 12 || i % 8 === 3 && i !== 11 ? 'pine' : i % 10 === 1 && i !== 11 ? 'palm' : 'round']
   if (i % 7 === 0 && (x < -12.6 || z < -12.6)) return [x, z, sc, 'blossom']
   if (i % 4 === 1) return [x, z, sc * 0.95, 'banana']
   if (i % 6 === 2) return [x, z, sc, 'frangipani']
@@ -142,7 +80,7 @@ function Trees() {
 }
 
 function Scatter() {
-  const { flowers, tufts, bushes } = useMemo(() => {
+  const { flowers, tuftAt, bushes } = useMemo(() => {
     const r = rng(42)
     const flowers: { p: [number, number, number]; c: string }[] = []
     const tufts: [number, number, number][] = []
@@ -160,7 +98,7 @@ function Scatter() {
       for (let k = 0; k < n; k++) {
         const x = cx + (r() - 0.5) * 0.9
         const z = cz + (r() - 0.5) * 0.9
-        if (free(x, z)) flowers.push({ p: [x, 0.14 + r() * 0.08, z], c: r() < 0.8 ? c : '#ffffff' })
+        if (free(x, z)) flowers.push({ p: [x, 0.15 + r() * 0.07, z], c: r() < 0.55 ? c : '#fffdf8' })
       }
     }
     while (tufts.length < 560) {
@@ -175,31 +113,14 @@ function Scatter() {
       [-29.6, -6], [-29.6, 4], [-18, -29.6], [-2, -29.6], [12.2, -20], [-24, 12.2], [-17.6, 8.6], [-8.8, -27.4],
     ])
       bushes.push([x, 0.25, z, 0.7 + r() * 0.4])
-    return { flowers, tufts, bushes }
+    const tuftAt = tufts.map((p, i) => new THREE.Matrix4().compose(new THREE.Vector3(p[0], 0, p[2]), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, i * 2.4, 0)), new THREE.Vector3().setScalar(0.8 + (i % 5) * 0.12)))
+    return { flowers, tuftAt, bushes }
   }, [])
-  const leaf = toon('#4fa553')
-  const bush = toon('#69bb5a')
+  const bush = toon('#5f9f48')
   return (
     <group>
-      <Instances limit={flowers.length}>
-        <dodecahedronGeometry args={[0.085, 0]} />
-        {/* warna bunga dibiarkan cerah, tidak ikut bayangan toon */}
-        <meshBasicMaterial />
-        {flowers.map((f, i) => (
-          <Instance key={i} position={f.p} scale={[1, 0.6, 1]} color={f.c} />
-        ))}
-      </Instances>
-      <Instances material={leaf} limit={flowers.length}>
-        <cylinderGeometry args={[0.012, 0.012, 1, 4]} />
-        {flowers.map((f, i) => (
-          <Instance key={i} position={[f.p[0], f.p[1] / 2, f.p[2]]} scale={[1, f.p[1], 1]} />
-        ))}
-      </Instances>
-      <Instances material={tuftMaterial()} geometry={tuftGeometry()} limit={tufts.length}>
-        {tufts.map((p, i) => (
-          <Instance key={i} position={[p[0], 0, p[2]]} rotation={[0, i * 2.4, 0]} scale={0.8 + (i % 5) * 0.12} />
-        ))}
-      </Instances>
+      <Blooms items={flowers} kind="daisy" />
+      <Scattered geometry={tuftGeometry()} material={tuftMaterial()} at={tuftAt} far={30} />
       {/* semak: gumpalan utama + gumpalan kecil lebih terang di atasnya */}
       <Instances material={bush} castShadow>
         <primitive object={leafPuff(0.45)} attach="geometry" />
@@ -207,7 +128,7 @@ function Scatter() {
           <Instance key={i} position={[x, y, z]} scale={[s, s * 0.8, s]} />
         ))}
       </Instances>
-      <Instances material={toon('#86cf68')}>
+      <Instances material={toon('#8cc255')}>
         <primitive object={leafPuff(0.45)} attach="geometry" />
         {bushes.flatMap(([x, y, z, s], i) => [
           <Instance key={`${i}a`} position={[x + 0.18 * s, y + 0.2 * s, z + 0.1 * s]} scale={s * 0.55} />,
@@ -400,7 +321,7 @@ function House() {
 </Swing>
       <Smoke position={[1.8, 5.35, -0.6]} />
       {/* daun pintu, berengsel di kiri */}
-      <group ref={door} position={[-0.5, 0.14, 2.58]}>
+      <group ref={door} position={[-0.5, 0.14, 2.58]} userData={LIVE}>
         {leaf.map(({ key, geo }) => (
           <mesh key={key} geometry={geo} material={kitMaterial(key)} castShadow />
         ))}
@@ -861,7 +782,7 @@ function Arcade() {
           <boxGeometry args={[0.05, 0.08, 0.01]} />
         </mesh>
       ))}
-      <mesh ref={light} material={toon('#ff8fb1', { emissive: '#ff4f8b' })} position={[0, 2.2, -0.08]}>
+      <mesh ref={light} userData={LIVE} material={toon('#ff8fb1', { emissive: '#ff4f8b' })} position={[0, 2.2, -0.08]}>
         <sphereGeometry args={[0.07, 10, 8]} />
       </mesh>
     </group>
@@ -1035,7 +956,7 @@ function Pond() {
           ))}
         </group>
       ))}
-      <group ref={ducks}>
+      <group ref={ducks} userData={LIVE}>
         {[0, 1].map((i) => (
           <Duck key={i} small={i === 1} />
         ))}
@@ -1050,6 +971,7 @@ function Duck({ small }: { small?: boolean }) {
   const ink = toon('#2b1d1a')
   return (
     <group scale={small ? 0.65 : 1}>
+      <StaticBatch>
       <group rotation={[0, Math.PI / 2, 0]}>
         <mesh material={white} position={[0, 0.06, 0]} scale={[1, 0.65, 0.75]}>
           <sphereGeometry args={[0.15, 12, 10]} />
@@ -1069,6 +991,7 @@ function Duck({ small }: { small?: boolean }) {
           </mesh>
         ))}
       </group>
+      </StaticBatch>
     </group>
   )
 }
@@ -1082,7 +1005,7 @@ function Gate() {
     <group>
       <KitMesh
         colors={{ wood: '#b77b4f', woodDark: '#8a5a3b', stone: '#ddd5c9' }}
-        extra={{ fence: toonClean('#e6b886'), fenceD: toonClean('#c99363'), mail: toonClean('#e85d5d'), mailD: toonClean('#b84444'), metal: toonClean('#3a3a44') }}
+        extra={{ fence: toonClean('#e6b886'), fenceD: toonClean('#c99363'), mail: toonClean('#ee3b40', { glow: 0.14 }), mailD: toonClean('#cf2a31', { glow: 0.1 }), mailL: toonClean('#ff8f86'), mailFlag: toonClean('#f7c04a'), mailPost: toonClean('#a66a40'), metal: toonClean('#3a3a44') }}
         build={(k) => {
           k.group({ z: 12.3 }, () => {
             for (const x of [-1.2, 1.2]) {
@@ -1119,21 +1042,37 @@ function Gate() {
               for (const y of [0.25, 0.5]) k.box('fenceD', 4.25, 0.08, 0.05, { y, z: -0.05, r: 0.02, tile: 0.5 })
             })
           // kotak surat
-          k.group({ x: 1.4, z: 11.2 }, () => {
-            k.box('woodDark', 0.09, 0.88, 0.09, { y: 0, base: true, r: 0.02 })
-            k.box('mail', 0.32, 0.18, 0.44, { y: 0.84, base: true, r: 0.03 })
-            k.add('mail', new THREE.CylinderGeometry(0.16, 0.16, 0.44, 16, 1, false, -Math.PI / 2, Math.PI), { y: 1.02, rx: Math.PI / 2 })
-            k.box('mailD', 0.3, 0.3, 0.02, { y: 0.86, z: 0.22, base: true, r: 0.01 })
-            k.box('metal', 0.16, 0.03, 0.02, { y: 1.02, z: 0.235 })
-            k.box('metal', 0.02, 0.22, 0.02, { x: 0.18, y: 1.0 })
-            k.box('flowerB', 0.02, 0.09, 0.12, { x: 0.18, y: 1.18, z: 0.06, r: 0.008 })
+          k.group({ x: 1.4, z: 11.2, ry: 0.32 }, () => {
+            k.box('mailPost', 0.12, 0.86, 0.12, { y: 0, base: true, r: 0.025, tile: 0.5 })
+            k.box('mailPost', 0.2, 0.05, 0.46, { y: 0.82, base: true, r: 0.018, tile: 0.5 })
+            for (const sz of [-1, 1]) k.box('mailPost', 0.06, 0.26, 0.06, { y: 0.72, z: sz * 0.12, rx: sz * 0.75, r: 0.015 })
+            k.group({ y: 0.87, rx: 0.0 }, () => {
+              // sisi -z = muka (pemain datang dari dalam desa)
+              k.shape('mail', archShape(0.36, 0.34), 0.5, { bevel: 0.012 })
+              // bibir muka & belakang: gelang lengkung sedikit lebih besar
+              k.shape('mailD', archShape(0.4, 0.36), 0.035, { y: -0.01, z: -0.245, bevel: 0.006 })
+              k.shape('mailD', archShape(0.4, 0.36), 0.03, { y: -0.01, z: 0.25, bevel: 0.006 })
+              // pintu muka + pegangan
+              k.shape('mail', archShape(0.32, 0.31), 0.03, { y: 0.01, z: -0.262, bevel: 0.005 })
+              k.box('mailL', 0.2, 0.022, 0.012, { y: 0.2, z: -0.285, r: 0.005 })
+              k.box('mailFlag', 0.07, 0.03, 0.03, { y: 0.1, z: -0.292, r: 0.01 })
+              // tutup belakang terbuka tegak (ciri kotak surat di konsep)
+              k.shape('mail', archShape(0.36, 0.3), 0.03, { y: 0.28, z: 0.27, rx: 0.12, bevel: 0.008 })
+              k.shape('mailD', archShape(0.28, 0.24), 0.02, { y: 0.3, z: 0.245, rx: 0.12 })
+              // garis kilau cel di punggung tong
+              k.box('mailL', 0.018, 0.006, 0.36, { x: 0.07, y: 0.333, z: 0, rz: -0.4 })
+              // bendera: di sisi yang terlihat dari jalan
+              k.cyl('mailFlag', 0.026, 0.026, 0.03, { x: 0.2, y: 0.16, z: 0.05, rz: Math.PI / 2, seg: 10 })
+              k.box('mailFlag', 0.014, 0.24, 0.022, { x: 0.205, y: 0.27, z: 0.05, r: 0.004 })
+              k.box('mailFlag', 0.014, 0.085, 0.13, { x: 0.205, y: 0.35, z: 0.0, r: 0.005 })
+            })
           })
         }}
       />
       {[12.42, 12.38].map((z, i) => (
         <mesh key={z} position={[0, 1.78, z]} rotation={[0, i ? Math.PI : 0, 0]}>
           <planeGeometry args={[1.8, 0.6]} />
-          <meshBasicMaterial map={sign} transparent toneMapped={false} />
+          <meshBasicMaterial map={sign} alphaTest={0.5} toneMapped={false} />
         </mesh>
       ))}
     </group>
@@ -1195,6 +1134,7 @@ function PakPos() {
   return (
     <group
       ref={ref}
+      userData={LIVE}
       onClick={(e) => {
         e.stopPropagation()
         if (e.delta > 10) return
@@ -1203,6 +1143,7 @@ function PakPos() {
     >
       <Chibi look={LOOKS.pos} speed={() => st.current.v} attend={() => (Math.hypot(nav.pos.x - st.current.x, nav.pos.z - st.current.z) < 3 ? [nav.pos.x, nav.pos.z] : null)} />
       {/* tas surat & topi */}
+      <StaticBatch>
       <mesh material={toon('#8a5a3b')} position={[0.2, 0.48, -0.02]} rotation={[0, 0, 0.1]}>
         <boxGeometry args={[0.12, 0.2, 0.24]} />
       </mesh>
@@ -1212,6 +1153,7 @@ function PakPos() {
       <mesh material={toon('#3d405b')} position={[0, 1.2, 0.2]} rotation={[0.25, 0, 0]}>
         <boxGeometry args={[0.3, 0.025, 0.16]} />
       </mesh>
+      </StaticBatch>
     </group>
   )
 }
@@ -1342,7 +1284,8 @@ function Chicken({ home }: { home: [number, number] }) {
     g.position.set(s.x, Math.abs(Math.sin(t * (s.flee > 0 ? 18 : 12))) * (d > 0.05 ? (s.flee > 0 ? 0.12 : 0.03) : 0), s.z)
   })
   return (
-    <group ref={ref}>
+    <group ref={ref} userData={LIVE}>
+      <StaticBatch>
       <mesh material={white} position={[0, 0.2, 0]} scale={[0.8, 0.85, 1]}>
         <sphereGeometry args={[0.15, 12, 10]} />
       </mesh>
@@ -1375,6 +1318,7 @@ function Chicken({ home }: { home: [number, number] }) {
           <sphereGeometry args={[0.013, 6, 4]} />
         </mesh>
       ))}
+      </StaticBatch>
     </group>
   )
 }
@@ -1505,7 +1449,7 @@ function CottageYard({ x, z, r, i }: { x: number; z: number; r: number; i: numbe
 }
 
 function Laundry({ colors, seed }: { colors: string[]; seed: number }) {
-  const refs = useRef<(THREE.Mesh | null)[]>([])
+  const refs = useRef<(THREE.Group | null)[]>([])
   useFrame(({ clock }) => {
     const t = clock.elapsedTime
     refs.current.forEach((m, k) => {
@@ -1513,16 +1457,13 @@ function Laundry({ colors, seed }: { colors: string[]; seed: number }) {
     })
   })
   return (
-    <group position={[0, 1.15, 0]}>
+    <group position={[0, 1.15, 0]} userData={LIVE}>
       {colors.map((c, k) => (
-        <mesh key={k} ref={(m) => void (refs.current[k] = m)} material={toon(c)} position={[-0.54 + k * 0.36, 0, 0]}>
-          <boxGeometry args={[0.26, 0.001, 0.001]} />
-          <group position={[0, -0.16, 0]}>
-            <mesh material={toon(c)}>
-              <boxGeometry args={[0.26, 0.32, 0.015]} />
-            </mesh>
-          </group>
-        </mesh>
+        <group key={k} ref={(m) => void (refs.current[k] = m)} position={[-0.54 + k * 0.36, 0, 0]}>
+          <mesh material={toon(c)} position={[0, -0.16, 0]}>
+            <boxGeometry args={[0.26, 0.32, 0.015]} />
+          </mesh>
+        </group>
       ))}
     </group>
   )
@@ -1556,7 +1497,7 @@ function Hamlet() {
 const MEADOW: GrassArea[] = [{ spec: MAIN_ISLAND, count: 4200, seed: 5 }]
 export default function Village() {
   return (
-    <group>
+    <StaticBatch cell={14}>
       <NightLights />
       <Ground />
       <GrassTicker />
@@ -1589,6 +1530,6 @@ export default function Village() {
       <Chicken home={[-17.6, -7.6]} />
       <Garden />
       <FlowerBeds />
-    </group>
+    </StaticBatch>
   )
 }

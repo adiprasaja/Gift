@@ -5,6 +5,7 @@ import { BEDS, keepClear, LAYOUT, nav, onPath } from './nav'
 import { islandRadius, rng, type IslandSpec } from './Terrain'
 import { daytime, mix3 } from './daytime'
 import { LITE, TOUCH } from './quality'
+import { INK_NONE } from './toon'
 
 // Padang rumput ala film animasi: ribuan helai yang bergoyang tertiup angin,
 // dengan gelombang embusan yang menyapu padang dan helai yang tersibak saat dilewati.
@@ -14,10 +15,12 @@ const U = {
   uTime: { value: 0 },
   uPlayer: { value: new THREE.Vector3() },
   uCam: { value: new THREE.Vector3() },
-  uBase: { value: new THREE.Color('#4f7d4c') },
-  uTip: { value: new THREE.Color('#c6dc7e') },
+  // konsep #3: rumpun sedikit LEBIH TUA dari tanahnya (bukan kuning neon): pangkal hijau tua → ujung segar
+  uBase: { value: new THREE.Color('#3f8a4a') },
+  uTip: { value: new THREE.Color('#8cc65c') },
   uLight: { value: new THREE.Color('#ffffff') },
   uFar: { value: 34 },
+  uInkMask: INK_NONE,
 }
 // kualitas turun saat HP berat (dipakai PerformanceMonitor)
 export const grassQuality = { far: LITE ? 20 : TOUCH ? 28 : 34 }
@@ -33,6 +36,7 @@ varying float vGust;
 varying vec3 vW;
 #include <common>
 #include <fog_pars_vertex>
+#include <shadowmap_pars_vertex>
 void main() {
   mat4 m = modelMatrix * instanceMatrix;
   vec3 base = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -59,16 +63,24 @@ void main() {
   vec4 mvPosition = viewMatrix * w;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
+  // bayangan dibaca sekali di pangkal rumpun: helai di tempat teduh ikut teduh (dulu tetap menyala)
+  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+    vDirectionalShadowCoord[ 0 ] = directionalShadowMatrix[ 0 ] * vec4(base + vec3(0.0, 0.12, 0.0), 1.0);
+  #endif
 }`
 const FS = /* glsl */ `
 uniform vec3 uBase;
 uniform vec3 uTip;
 uniform vec3 uLight;
+uniform float uInkMask;
 varying float vH;
 varying float vGust;
 varying vec3 vW;
 #include <common>
+#include <packing>
 #include <fog_pars_fragment>
+#include <lights_pars_begin>
+#include <shadowmap_pars_fragment>
 float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float gNoise(vec2 p) {
   vec2 i = floor(p);
@@ -77,16 +89,24 @@ float gNoise(vec2 p) {
   return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 void main() {
-  vec3 col = mix(uBase, uTip, smoothstep(0.0, 1.0, vH));
-  // petak warna besar (padang tidak seragam) + kilau saat embusan angin lewat
+  // cel: gradasi helai jadi dua pita tegas (pangkal gelap / ujung terang), bukan gradasi berlumpur
+  float hb = smoothstep(0.3, 0.36, vH) * 0.5 + smoothstep(0.66, 0.72, vH) * 0.5;
+  vec3 col = mix(uBase, uTip, hb);
+  // petak warna besar bertepi jelas (padang tidak seragam) + kilau saat embusan angin lewat
   float n = gNoise(vW.xz * 0.12);
-  col *= 0.86 + n * 0.28;
-  col = mix(col, col * vec3(1.12, 1.1, 0.86), smoothstep(0.55, 0.9, gNoise(vW.xz * 0.05 + 7.0)) * 0.6);
-  col += vec3(0.16, 0.17, 0.08) * vGust * vH * vH;
+  col *= 0.94 + smoothstep(0.45, 0.55, n) * 0.1;
+  col = mix(col, col * vec3(1.1, 1.08, 0.88), smoothstep(0.62, 0.68, gNoise(vW.xz * 0.05 + 7.0)) * 0.5);
+  col += vec3(0.05, 0.06, 0.02) * vGust * vH * vH;
+  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+    DirectionalLightShadow ds = directionalLightShadows[ 0 ];
+    float lit = getShadow( directionalShadowMap[ 0 ], ds.shadowMapSize, 1.0, ds.shadowBias, ds.shadowRadius, vDirectionalShadowCoord[ 0 ] );
+    col *= mix(vec3(0.42, 0.5, 0.62), vec3(1.0), lit);
+  #endif
   col *= uLight;
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
   #include <fog_fragment>
+  gl_FragColor.a = uInkMask;
 }`
 
 let material: THREE.ShaderMaterial | null = null
@@ -97,14 +117,15 @@ function grassMaterial() {
     fragmentShader: FS,
     side: THREE.DoubleSide,
     fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...U },
+    lights: true, // hanya untuk membaca shadow map matahari
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...U },
   })
   // uniform bersama tetap objek yang sama (diperbarui tiap frame)
   Object.assign(material.uniforms, U)
   return material
 }
 
-// satu rumpun: 6 helai pipih melengkung dengan tinggi berbeda
+// satu rumpun: helai ramping tegak yang mengipas dari satu pangkal (rapi, bukan acak menyebar)
 let clump: THREE.BufferGeometry | null = null
 function clumpGeometry() {
   if (clump) return clump
@@ -112,20 +133,23 @@ function clumpGeometry() {
   const pos: number[] = []
   const hs: number[] = []
   const idx: number[] = []
-  for (let b = 0; b < 6; b++) {
-    const a = r() * Math.PI * 2
-    const ox = Math.cos(a) * r() * 0.16
-    const oz = Math.sin(a) * r() * 0.16
-    const face = r() * Math.PI
+  const N = LITE ? 6 : 8
+  for (let b = 0; b < N; b++) {
+    const a = (b / N) * Math.PI * 2 + (r() - 0.5) * 0.5
+    const rr = b % 2 ? 0.03 : 0.075
+    const ox = Math.cos(a) * rr
+    const oz = Math.sin(a) * rr
+    // muka helai kira-kira tegak lurus arah condong, supaya kipasnya terbaca dari depan
+    const face = a + Math.PI / 2 + (r() - 0.5) * 0.8
     const fx = Math.cos(face)
     const fz = Math.sin(face)
-    const h = 0.28 + r() * 0.26
-    const w = 0.035 + r() * 0.02
-    const lean = 0.06 + r() * 0.08
-    const la = r() * Math.PI * 2
+    const h = (b % 2 ? 0.44 : 0.27) + r() * 0.12
+    const w = 0.036 + r() * 0.014
+    const lean = (b % 2 ? 0.05 : 0.13) + r() * 0.05
+    const la = a
     const v0 = pos.length / 3
-    // 3 ruas: lebar mengecil ke ujung, melengkung ke satu arah
-    const seg = [0, 0.45, 0.8, 1]
+    // 2 ruas (3 segitiga per helai): helai konsep lurus ramping, ruas ketiga tidak terlihat bedanya
+    const seg = [0, 0.55, 1]
     for (let k = 0; k < seg.length; k++) {
       const t = seg[k]
       const ww = w * (1 - t)
@@ -139,11 +163,7 @@ function clumpGeometry() {
         hs.push(1)
       }
     }
-    for (let k = 0; k < 2; k++) {
-      const i = v0 + k * 2
-      idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2)
-    }
-    idx.push(v0 + 4, v0 + 5, v0 + 6)
+    idx.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2, v0 + 2, v0 + 3, v0 + 4)
   }
   clump = new THREE.BufferGeometry()
   clump.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
@@ -203,6 +223,7 @@ export function Meadow({ areas }: { areas: GrassArea[] }) {
     }
     return [...cells.entries()].map(([key, list]) => {
       const mesh = new THREE.InstancedMesh(clumpGeometry(), grassMaterial(), list.length)
+      mesh.receiveShadow = true
       list.forEach((mm, i) => mesh.setMatrixAt(i, mm))
       mesh.computeBoundingSphere()
       mesh.name = 'grass-' + key

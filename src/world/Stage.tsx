@@ -14,7 +14,7 @@ import { Bursts, Pickups } from './Pickups'
 import { Butterflies, Clouds, Dust, JumpingFish, NightSparkles, Petals, Sea, Sky } from './Ambient'
 import { Chibi } from './Chibi'
 import Distant from './Distant'
-import { choco, Choco } from './Cats'
+import { choco, Choco, Cotton } from './Cats'
 import { earn } from '../stickers'
 import { cue, dim, input, PROLOGUE_SECONDS, useFinale, usePrologue, useShot, useTheater } from '../theater'
 import { direct, FINALE_PAIR, regionShot, speakerAt } from './director'
@@ -26,7 +26,7 @@ import { PAINT, toon } from './toon'
 import Village from './Village'
 import Beach from './Beach'
 import { Post } from './Post'
-import { fallbackToLite, LITE, TOUCH } from './quality'
+import { fallbackToLite, LITE, TABLET, TOUCH } from './quality'
 import { Challenges } from './Challenges'
 import Secrets from './Secrets'
 import Life from './Life'
@@ -37,6 +37,11 @@ import { live, PLACE_NAME } from './objective'
 
 // jalan santai (tanpa lari): dunia lebih luas terasa sebagai perjalanan
 const SPEED = 2.15
+// Tone mapping "Neutral" (Khronos PBR Neutral), bukan ACES: ACES menggeser hue & memudarkan warna
+// jenuh (hijau → kuning kusam, pink → salem). Neutral menjaga warna cel tetap bersih & jenuh,
+// highlight lampu tetap meluruh lembut.
+const TONE_MAPPING = THREE.NeutralToneMapping
+const TONE_EXPOSURE = 1.0
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export const sceneOf = (p: Phase): Scene => (p === 'interior' || p === 'conclusion' ? 'room' : 'village')
@@ -253,7 +258,9 @@ const moonK = { v: 0 }
 function Hemi({ scene }: { scene: Scene }) {
   const ref = useRef<THREE.HemisphereLight>(null)
   const skyCol = useMemo(() => new THREE.Color(scene === 'room' ? '#fff1e2' : '#f2fbff'), [scene])
-  const base = scene === 'room' ? 1.5 : 1.45
+  // ambient/hemi sengaja lebih rendah dari dulu: shading toon & bayangan dari key light yang lebih kuat
+  // jadi terbaca (sebelumnya hemi besar mencuci sisi gelap sehingga gambar terasa flat)
+  const base = scene === 'room' ? 0.6 : 1.3
   useFrame((_, dt) => {
     // finale: lampu padam cepat ("klik"), nonton: meredup pelan
     const rate = useFinale.getState().step !== 'off' ? 6 : 2
@@ -269,10 +276,11 @@ function Hemi({ scene }: { scene: Scene }) {
         tickDaytime(dt)
         const v = daytime.v
         audioWorld.day = v
-        ref.current.intensity = num3(1.45, 1.3, 1.1, v)
+        ref.current.intensity = num3(1.3, 1.05, 1.0, v)
         ref.current.color.copy(mix3('#f2fbff', '#ffc49c', '#9fb0ff', v))
-        ref.current.groundColor.copy(mix3('#a3c27a', '#c88a64', '#46557a', v))
-        if (fogRef.fog) fogRef.fog.color.copy(mix3('#eef1df', '#f6b9a0', '#2f3166', v))
+        ref.current.groundColor.copy(mix3('#9cc874', '#c88a64', '#46557a', v))
+        // cel: kabut jauh biru-udara bersih (bukan krem kusam), menyatu dengan cakrawala langit
+        if (fogRef.fog) fogRef.fog.color.copy(mix3('#d6ecfb', '#f6b9a0', '#2f3166', v))
       } else {
         ref.current.intensity = base * (1 - dimNow.v * deep) + moonK.v * 0.45
         ref.current.color.copy(skyCol).lerp(MOON, moonK.v)
@@ -297,6 +305,7 @@ const XRAY = new THREE.MeshBasicMaterial({
 })
 function addXray(root: THREE.Object3D) {
   const meshes: THREE.Mesh[] = []
+  let hull: THREE.SkinnedMesh | null = null
   root.traverse((o) => {
     const m = o as THREE.Mesh
     if (!m.isMesh || m.userData.xray || m.userData.xrayed) return
@@ -306,6 +315,17 @@ function addXray(root: THREE.Object3D) {
       // garis tepi (inverted hull) digambar bersama tubuh, bukan sebelum siluet
       m.userData.xrayed = true
       m.renderOrder = 10
+      const sk = m as THREE.SkinnedMesh
+      if (sk.isSkinnedMesh) {
+        // hull berisi seluruh tubuh: cukup satu salinan ini sebagai siluet
+        hull = new THREE.SkinnedMesh(sk.geometry, XRAY)
+        hull.bind(sk.skeleton, sk.bindMatrix)
+        hull.frustumCulled = false
+        hull.userData.xray = true
+        hull.renderOrder = 9
+        hull.raycast = () => {}
+        sk.parent!.add(hull)
+      }
       return
     }
     meshes.push(m)
@@ -314,6 +334,7 @@ function addXray(root: THREE.Object3D) {
     m.userData.xrayed = true
     m.renderOrder = 10
     const sm = m as THREE.SkinnedMesh
+    if (sm.isSkinnedMesh && hull) continue
     let x: THREE.Mesh
     if (sm.isSkinnedMesh) {
       // mesh bertulang: siluet ikut kerangka yang sama (pose jalan, bukan T-pose)
@@ -356,7 +377,7 @@ function Player() {
     ref.current.rotation.y = nav.heading
   })
   const flower = useGame((s) => (s.gave && s.phase !== 'world' ? null : s.flower))
-  return <Chibi ref={ref} look={LOOKS.her} attend={herAttend} speed={() => nav.speed} sit={() => seated() || nav.ride} hold={flower ? <Bouquet id={flower} design={useGame.getState().bouquet} /> : undefined} />
+  return <Chibi ref={ref} look={LOOKS.her} attend={herAttend} speed={() => nav.speed} sit={() => seated() || nav.ride} hold={flower ? <Bouquet id={flower} scale={flower === 'mawar' && !useGame.getState().bouquet ? 0.9 : 1.15} design={useGame.getState().bouquet} /> : undefined} />
 }
 
 // Area di belakang bangunan tinggi: kamera naik supaya pemain tidak tertutup atap.
@@ -434,6 +455,9 @@ function CameraRig({ scene }: { scene: Scene }) {
   if (import.meta.env.DEV) Object.assign(window, { __cam: camera })
   useFrame(({ clock }, dt) => {
     PAINT.uWindT.value = clock.elapsedTime
+    // bayangan desa biru-ungu segar; di ruang nonton mawar-cokelat hangat supaya lantai kayu tidak keabuan
+    if (scene === 'room') PAINT.uShade.value.setRGB(0.95, 0.76, 0.8, THREE.LinearSRGBColorSpace)
+    else PAINT.uShade.value.setRGB(0.74, 0.86, 1.12, THREE.LinearSRGBColorSpace)
     PAINT.uCloud.value = scene === 'village' && !TOUCH ? Math.max(0, 1 - Math.max(0, daytime.v - 0.8)) : 0
     const portrait = size.width / size.height < 0.8
     let fov = portrait ? 50 : 40
@@ -469,7 +493,8 @@ function CameraRig({ scene }: { scene: Scene }) {
       }
       C.last.set(nav.pos.x, nav.pos.z)
       C.idle = nav.speed < 0.05 && !talking() ? C.idle + dt : 0
-      // diam beberapa detik: kamera pelan mendekat & merendah (framing lebih intim)
+      // diam beberapa detik: kamera pelan mendekat & NAIK sedikit, menunduk ke tokoh + kedua kucing
+      // yang duduk mengapit (sudut pandang konsep #3)
       const restGoal = REDUCED ? 0 : THREE.MathUtils.smoothstep(C.idle, 2.5, 7)
       C.rest += (restGoal - C.rest) * (1 - Math.exp(-(restGoal > C.rest ? 0.6 : 3) * dt))
       // kamera orang-ketiga yang rendah: pelan-pelan berputar ke belakang arah jalan.
@@ -497,8 +522,8 @@ function CameraRig({ scene }: { scene: Scene }) {
       // titik pandang: kepala pemain + sedikit ke depan, supaya cakrawala & bangunan terlihat megah
       const lead = (portrait ? 1.5 : 2.1) * (1 - C.rest * 0.6)
       target = new THREE.Vector3(nav.pos.x - sy * lead + ahead.current.x * 0.5, 1.12 + jumpY() * 0.3 - C.rest * 0.08, nav.pos.z - cy * lead + ahead.current.y * 0.5)
-      const back = (portrait ? 7.3 : 5.3) * (1 - C.rest * 0.2)
-      const up = (portrait ? 1.8 : 1.6) - C.rest * 0.35
+      const back = (portrait ? 7.3 : 5.3) * (1 - C.rest * 0.24)
+      const up = (portrait ? 1.8 : 1.6) + C.rest * (portrait ? 0.3 : 0.12)
       off = new THREE.Vector3(sy * back, up, cy * back)
       // ayunan samping: kamera tertinggal dari arah gerak, memberi paralaks
       if (!REDUCED) {
@@ -665,11 +690,13 @@ function Sun({ scene }: { scene: Scene }) {
       // matahari turun & memerah saat senja; malam jadi cahaya bulan biru lembut
       const v = daytime.v
       l.position.set(c.x + num3(9, 10, -5, v), num3(8.5, 5.5, 11, v), c.z + num3(8, 7, 7, v))
-      l.intensity = num3(1.65, 1.3, 0.75, v)
+      l.intensity = num3(2.3, 2.0, 0.95, v)
       l.color.copy(mix3('#ffe6bd', '#ff9a5c', '#a9bcff', v))
     } else {
-      l.position.set(c.x + 6, 12, c.z + 7)
-      l.intensity = 1.3 * (1 - dimNow.v * (useFinale.getState().step !== 'off' ? 0.95 : 0.8))
+      // cahaya "jendela" hangat dari kanan-belakang (sisi jendela): bayangan perabot jatuh ke kiri &
+      // sedikit ke arah kamera, jadi bayangan kontak di bawah sofa/meja/kue terlihat dari sudut kamera
+      l.position.set(c.x + 6, 10, c.z - 1.5)
+      l.intensity = 1.9 * (1 - dimNow.v * (useFinale.getState().step !== 'off' ? 0.95 : 0.8))
     }
     l.target.position.set(c.x, 0, c.z)
   })
@@ -679,16 +706,18 @@ function Sun({ scene }: { scene: Scene }) {
       intensity={scene === 'room' ? 1.3 : 1.5}
       color="#fff4e0"
       castShadow
-      shadow-mapSize={scene === 'room' || LITE || TOUCH ? [1024, 1024] : [2048, 2048]}
-      shadow-camera-left={scene === 'room' ? -12 : -17}
-      shadow-camera-right={scene === 'room' ? 12 : 17}
-      shadow-camera-top={scene === 'room' ? 12 : 17}
-      shadow-camera-bottom={scene === 'room' ? -12 : -17}
+      shadow-mapSize={LITE || (TOUCH && !TABLET) || (scene === 'room' && !TABLET) ? [1024, 1024] : [2048, 2048]}
+      // kotak bayangan lebih rapat (ruangan ±7, desa ±14 di depan kamera): texel ±2x lebih tajam
+      // dengan ukuran map yang sama, jadi bayangan kontak di kaki/perabot terbaca tanpa biaya tambahan
+      shadow-camera-left={scene === 'room' ? -7 : -14}
+      shadow-camera-right={scene === 'room' ? 7 : 14}
+      shadow-camera-top={scene === 'room' ? 7 : 14}
+      shadow-camera-bottom={scene === 'room' ? -7 : -14}
       shadow-camera-near={1}
-      shadow-camera-far={50}
-      shadow-bias={-0.0008}
-      shadow-normalBias={0.02}
-      shadow-intensity={scene === 'room' ? 0.7 : 0.55} // bayangan lembut & terang, bukan noda gelap
+      shadow-camera-far={40}
+      shadow-bias={-0.0005}
+      shadow-normalBias={scene === 'room' ? 0.06 : 0.025} // ruangan: perabot bersudut bulat (sofa) tidak berarsir oleh bayangannya sendiri
+      shadow-intensity={scene === 'room' ? 0.85 : 0.7} // tetap berwarna (bukan hitam), tapi kini terbaca jelas
     />
   )
 }
@@ -803,7 +832,7 @@ function World({ scene }: { scene: Scene }) {
   return (
     <>
       <Sky room={scene === 'room'} />
-      {scene === 'village' && <fog ref={(f) => void (fogRef.fog = f)} attach="fog" args={['#eef1df', 34, 115]} />}
+      {scene === 'village' && <fog ref={(f) => void (fogRef.fog = f)} attach="fog" args={['#d6ecfb', 40, 125]} />}
       {scene === 'village' && (
         <>
           <Sea />
@@ -825,6 +854,8 @@ function World({ scene }: { scene: Scene }) {
       <Hemi scene={scene} />
       <Sun scene={scene} />
       <Choco scene={scene} />
+      {/* Cotton dirender di sini (bukan di Garden) supaya bisa ikut masuk rumah */}
+      <Cotton scene={scene} />
       {scene === 'village' ? (
         <>
           <Village />
@@ -971,12 +1002,19 @@ export default function Stage() {
   const paused = usePause((p) => p.paused)
   const covered = phase === 'puzzle' || overlay === 'arcade' || overlay === 'photobooth' || overlay === 'fishing' || overlay === 'bakery'
   return (
-    <div ref={wrap} className="stage3d">
+    // "graded": color grade dikerjakan shader GRADE (Post), jadi filter CSS kanvas dimatikan supaya
+    // saturasi/kontras tidak ditumpuk dua kali. Mode ringan (tanpa post) tetap memakai filter CSS.
+    <div ref={wrap} className={LITE ? 'stage3d' : 'stage3d graded'}>
       <Canvas
         frameloop={covered || paused ? 'never' : 'always'}
-        shadows
+        // PCF (bukan PCFSoft): tepi bayangan lebih tegas ala cel, biaya sama/lebih murah
+        shadows="percentage"
         dpr={LITE ? 1 : TOUCH ? [1, 1.5] : [1, 1.75]}
         onCreated={({ gl }) => {
+          // tone mapping Neutral: highlight lampu/pintu meluruh lembut, warna cel tetap jenuh.
+          // Dengan post: diterapkan oleh OutputPass; mode ringan (tanpa post): langsung oleh renderer.
+          gl.toneMapping = TONE_MAPPING
+          gl.toneMappingExposure = TONE_EXPOSURE
           // konteks WebGL hilang (GPU HP kewalahan): pindah ke mode ringan
           // Catatan: R3F juga sengaja mematikan konteks saat kanvas dilepas (mis. masuk film),
           // jadi tunggu sebentar: kalau kanvas sudah tidak di halaman atau konteksnya pulih, abaikan.
@@ -992,8 +1030,7 @@ export default function Stage() {
           })
         }}
         camera={{ fov: 40, position: [0, 12, 20], near: 0.1, far: 170 }}
-        flat
-        gl={{ antialias: true }}
+        gl={{ antialias: true, toneMapping: TONE_MAPPING, toneMappingExposure: TONE_EXPOSURE }}
       >
         <World key={scene} scene={scene} />
       </Canvas>

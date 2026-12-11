@@ -97,7 +97,7 @@
 
 /* --- tujuan aktif: kartu kecil di bawah tombol kiri ---------------------- */
 .app .quest {
-  top: calc(var(--edge-t) + 56px) !important;
+  top: calc(var(--edge-t) + 62px) !important;
   bottom: auto !important;
   left: var(--edge-l) !important;
   right: auto !important;
@@ -256,8 +256,34 @@
     inset 0 -1.5px 0 rgba(62, 39, 35, 0.12);
   overflow: visible;
 }
+/* penanda arah pandang = takik di tepi atas pita, tidak mencoret huruf */
+.app .cmp-strip::before {
+  top: 0;
+  bottom: auto;
+  width: 0;
+  height: 0;
+  background: none;
+  border-radius: 0;
+  border: 5px solid transparent;
+  border-top: 6px solid var(--ui-rose);
+  border-bottom: 0;
+}
+.app .cmp-card.minor {
+  font-size: 10.5px;
+}
+/* di dalam rumah (landscape) layar bioskop ada di tengah atas: kompas pindah ke kiri tombol jurnal,
+   supaya judul film tidak tertutup */
+@media (orientation: landscape) {
+  .app .compass.high {
+    left: auto;
+    right: calc(var(--edge-r) + 112px);
+    translate: 0 0;
+    width: clamp(170px, 22vw, 250px);
+  }
+}
 .app .cmp-goal {
   display: grid;
+  grid-auto-flow: column; /* panah tepi di samping hati, bukan menumpuk di atasnya */
   place-items: center;
   color: var(--ui-rose);
   --icon-fill: #ff7d99;
@@ -451,8 +477,10 @@
     top: calc(var(--edge-t) + 4px);
     width: clamp(120px, calc(100% - 250px), 220px);
   }
+  /* panel kunci (kanan, baris kedua) selebar ±160px: kartu tujuan berhenti sebelum menyentuhnya,
+     dan di HP sempit turun satu baris penuh di bawahnya */
   .app .quest {
-    max-width: min(240px, 58vw) !important;
+    max-width: min(300px, calc(100% - var(--edge-l) - var(--edge-r) - 176px)) !important;
   }
   .app .ch-hud {
     top: calc(var(--edge-t) + 118px) !important;

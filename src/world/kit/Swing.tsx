@@ -1,6 +1,7 @@
 import { useFrame } from '@react-three/fiber'
 import { useRef, type ReactNode } from 'react'
 import * as THREE from 'three'
+import { LIVE } from '../batch'
 
 // Benda tergantung (papan nama, lentera) yang berayun pelan tertiup angin, berporos di `pivot`.
 export function Swing({ pivot, amp = 0.05, speed = 1.3, children }: { pivot: [number, number, number]; amp?: number; speed?: number; children: ReactNode }) {
@@ -15,7 +16,7 @@ export function Swing({ pivot, amp = 0.05, speed = 1.3, children }: { pivot: [nu
     g.rotation.x = Math.sin(t * 0.8 + 2) * amp * 0.5
   })
   return (
-    <group ref={ref} position={pivot}>
+    <group ref={ref} position={pivot} userData={LIVE}>
       {children}
     </group>
   )

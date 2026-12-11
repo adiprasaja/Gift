@@ -3,6 +3,7 @@ import { motion } from 'motion/react'
 import { catDo, closeCatMenu, useCatMenu } from '../catmenu'
 import { useGame } from '../store'
 import { useDialog } from '../dialog'
+import { BOND_GIFTS, giftOpen, type WearId } from '../bond'
 
 const INFO = {
   choco: { name: 'Choco', sub: 'kucing oren, teman jalanmu', play: 'lempar bola', color: '#e08a2e' },
@@ -16,6 +17,8 @@ export default function CatMenu() {
   const busy = useCatMenu((s) => s.busy)
   const bond = useGame((s) => (cat ? s.bond[cat] : 0))
   const treats = useGame((s) => s.treats)
+  const max = useGame((s) => s.bondMax)
+  const wear = useGame((s) => (cat ? s.wear[cat] : null))
   const phase = useGame((s) => s.phase)
   // pindah adegan: menu ditutup
   useEffect(() => closeCatMenu(), [phase])
@@ -23,6 +26,8 @@ export default function CatMenu() {
   if (!cat || talk) return null
   const i = INFO[cat]
   const lvl = Math.floor(bond)
+  const accs = BOND_GIFTS.filter((g) => g.cat === cat && g.kind === 'acc')
+  const put = (id: WearId | null) => useGame.setState((s) => ({ wear: { ...s.wear, [cat]: id } }))
   return (
     <motion.div className="cat-menu" initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} role="dialog" aria-label={`main dengan ${i.name}`}>
       <div className="cm-head">
@@ -55,6 +60,17 @@ export default function CatMenu() {
         <button disabled={busy || bond < 4} onClick={() => catDo(cat, 'roll')} title={bond < 4 ? 'butuh kedekatan 4♥' : ''}>
           {bond < 4 ? '🔒 ' : ''}guling!
         </button>
+      </div>
+      <div className="cm-wear" role="group" aria-label={`aksesori ${i.name}`}>
+        {accs.map((g) => {
+          const open = giftOpen(g, max)
+          const on = wear === g.id
+          return (
+            <button key={g.id} className={on ? 'on' : ''} disabled={!open} aria-pressed={on} onClick={() => put(on ? null : (g.id as WearId))}>
+              {open ? g.name : `🔒 bond ${g.lvl}♥`}
+            </button>
+          )
+        })}
       </div>
     </motion.div>
   )

@@ -1,0 +1,229 @@
+/* Simpanan progres: bagian di Pengaturan, ekspor/impor, dan pilihan cloud vs perangkat.
+   Memakai panel kertas, tombol kayu, dan variabel dari game-ui.css & polish.css. */
+.pause-panel.wide {
+  width: min(520px, 100%);
+}
+.pause-panel.wide > .btn-wood + .btn-wood,
+.pause-panel.wide > form > .btn-wood + .btn-wood {
+  margin-top: 8px;
+}
+/* panel lebar: label di samping kontrolnya, supaya seluruh Pengaturan muat di iPad tanpa digulir */
+@media (min-width: 560px) {
+  .pause-panel.wide .set-row {
+    grid-template-columns: 132px 1fr auto;
+  }
+  .pause-panel.wide .set-row > span {
+    grid-column: 1;
+  }
+  .pause-panel.wide .seg {
+    grid-column: 2 / -1;
+  }
+}
+.pause-panel .btn-wood:disabled {
+  opacity: 0.5;
+}
+.sv {
+  margin: 14px 0 12px;
+  padding-top: 12px;
+  border-top: 2px dashed rgba(139, 94, 60, 0.4);
+}
+.sv h3 {
+  margin: 0 0 8px;
+  font: 800 18px/1.2 var(--head-font);
+}
+.sv-cloud {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.6);
+  border: 2px solid rgba(62, 39, 35, 0.28);
+  border-radius: 14px;
+}
+.sv-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sv-code small {
+  display: block;
+  font: 700 13px/1.3 var(--body-font);
+  color: var(--ink-soft);
+}
+.sv-code b {
+  font: 800 21px/1.25 var(--head-font);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.sv-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font: 700 14px/1.35 var(--body-font);
+}
+.sv-line.ok {
+  color: #3f6b33;
+}
+.sv-line.offline,
+.sv-line.error,
+.sv-line.conflict,
+.sv-err {
+  color: #a3123a;
+}
+.sv-hint,
+.sv-err {
+  margin: 8px 0;
+  font: 600 13.5px/1.4 var(--body-font);
+}
+.sv-hint {
+  color: var(--ink-soft);
+}
+.sv-cloud .sv-hint {
+  margin: 0;
+}
+.sv-err {
+  padding: 8px 12px;
+  background: #ffe1e6;
+  border-radius: 10px;
+}
+.sv-mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 14px;
+  font: 700 14.5px/1.2 var(--body-font);
+  color: var(--ink);
+  background: #fffaf0;
+  border: 2px solid rgba(62, 39, 35, 0.4);
+  border-radius: 12px;
+}
+.sv-mini:active {
+  transform: scale(0.97);
+}
+.sv-two,
+.sv-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.sv-label {
+  display: block;
+  margin: 14px 0 5px;
+  font: 700 14px/1.3 var(--body-font);
+}
+/* 16px: di bawah itu Safari iPad memperbesar halaman saat kotaknya disentuh */
+.sv-text,
+.sv-input {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  font: 600 16px/1.4 ui-monospace, Menlo, monospace;
+  color: var(--ink);
+  background: #fffdf6;
+  border: 2px solid rgba(62, 39, 35, 0.45);
+  border-radius: 12px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.sv-text {
+  height: 96px;
+  resize: none;
+  overflow-wrap: anywhere;
+}
+.sv-input {
+  font-size: 20px;
+  text-align: center;
+  text-transform: uppercase;
+}
+.sv-input::placeholder,
+.sv-text::placeholder {
+  color: rgba(109, 76, 65, 0.6);
+}
+.sv-file {
+  position: relative;
+  cursor: pointer;
+}
+.sv-file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.sv-file:focus-within {
+  outline: 3px solid var(--sun);
+}
+.sv-old {
+  margin: 4px 0 12px;
+}
+.sv-old .sv-mini {
+  margin: 0 8px 8px 0;
+}
+.sv-facts {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.6);
+  border: 2px solid rgba(62, 39, 35, 0.28);
+  border-radius: 14px;
+}
+.sv-facts > b {
+  font: 800 17px/1.2 var(--head-font);
+}
+.sv-facts em {
+  padding: 1px 8px;
+  font: 800 12px/1.4 var(--body-font);
+  color: #fff8e7;
+  background: #4f7d42;
+  border-radius: 999px;
+}
+.sv-facts small {
+  display: block;
+  font: 600 13px/1.4 var(--body-font);
+  color: var(--ink-soft);
+}
+.sv-facts dl {
+  margin: 6px 0 0;
+}
+.sv-facts dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 14px/1.55 var(--body-font);
+}
+.sv-facts dd {
+  margin: 0;
+  font-weight: 800;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* layar judul: pojok kanan atas, tidak mengganggu menu utama */
+.title-save {
+  position: absolute;
+  z-index: 2;
+  top: calc(12px + var(--safe-top));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 6px 16px 6px 12px;
+  font: 800 15px/1.1 var(--head-font);
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 2px solid var(--ui-line);
+  border-radius: 999px;
+  box-shadow: var(--ui-shadow-sm);
+}
+.title-save .ico {
+  color: var(--ui-rose);
+}

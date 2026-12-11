@@ -8,6 +8,10 @@ import { sfx } from '../sfx'
 import { useGame } from '../store'
 import { toast } from '../toast'
 import { gameNow } from '../settings'
+import { noteBouquet } from '../world/actions'
+import { bouquetText, fillerName, ordersOpen, takeOrder, type BouquetOrder } from '../orders'
+import { PAPERS, RIBBONS } from '../recipes'
+import { OrderCard } from '../ui/OrderCard'
 
 // Kepala bunga (pusatnya di 32,24 dalam kotak 64×64)
 function headOf(id: FlowerId) {
@@ -81,17 +85,6 @@ const SLOTS: [number, number][] = [
   [152, 76],
   [82, 84],
   [118, 84],
-]
-const PAPERS = [
-  { id: 'kraft', name: 'Kraft', color: '#d9b48a' },
-  { id: 'pink', name: 'Pink', color: '#ffc4d4' },
-  { id: 'putih', name: 'Putih', color: '#fbf7f0' },
-  { id: 'biru', name: 'Biru', color: '#bfe1ff' },
-]
-const RIBBONS = [
-  { id: 'merah', name: 'Merah', color: '#e0324b' },
-  { id: 'emas', name: 'Emas', color: '#f2b84b' },
-  { id: 'ungu', name: 'Ungu', color: '#8b6fd6' },
 ]
 const CARDS = ['Untuk Galih: makasih sudah nunggu aku.', 'Selamat menonton berdua ♥', 'Dari adek kecil, yang juga paling beruntung.']
 const BLADE_SPEED = 60 // px per detik, tetap
@@ -169,7 +162,10 @@ export function BouquetArt({ stems, paper, ribbon, cut = 3, onSlot, sel }: { ste
   )
 }
 
-export default function Florist({ onDone }: { onDone: () => void }) {
+export default function Florist({ onDone, onOrder }: { onDone: () => void; onOrder: (stars: number) => void }) {
+  // pesanan pelanggan baru ditawarkan setelah buket untuk Galih sudah ada
+  const offer = useGame((s) => (s.flower && ordersOpen(s) ? s.orders.melati : null))
+  const [order, setOrder] = useState<BouquetOrder | null>(null)
   const current = useGame((s) => s.flower)
   const [step, setStep] = useState<Step>('pilih')
   const [sel, setSel] = useState<FlowerId>(current ?? 'mawar')
@@ -258,6 +254,10 @@ export default function Florist({ onDone }: { onDone: () => void }) {
     // aturan = persis teks petunjuk: 7 tempat terisi, minimal 3 bunga utama, sisanya bebas
     const empty = stems.filter((k) => !k).length
     if (empty) return say(`masih ada ${empty} tempat kosong`)
+    if (order) {
+      if (main < order.count) return say(`pesanan ${order.who}: ${f.name.toLowerCase()}-nya ${order.count} tangkai`)
+      if (!stems.includes(order.filler)) return say(`pesanan ${order.who}: tambah 1 ${fillerName(order.filler)}`)
+    }
     if (main < 3) return say(`Bu Melati: ${f.name.toLowerCase()}-nya minimal tiga tangkai, ya`)
     void filler
     const others = new Set(stems.filter((k) => k !== sel && k !== 'baby' && k !== 'daun')).size
@@ -286,23 +286,53 @@ export default function Florist({ onDone }: { onDone: () => void }) {
     useGame.getState().set({ flower: sel, bouquet: { stems: stems as string[], paper: paper.color, ribbon: ribbon.color, card } })
     sfx('fx_chime', 0.4)
     toast(`kamu membawa buket ${f.name.toLowerCase()}. sekarang ke rumah!`, 3200)
+    noteBouquet(sel, paper.id)
     if (stars >= 3) setTimeout(() => earn('florist3'), 1200)
     onDone()
   }
 
-  const idx = STEPS.indexOf(step)
+  const startOrder = (o: BouquetOrder) => {
+    takeOrder('melati')
+    setOrder(o)
+    setSel(o.flower)
+    setBrush(o.flower)
+    snd.pickup()
+    go('rangkai')
+  }
+  const wrapped = () => {
+    if (!order) return go('kartu', 3)
+    if (paper.id !== order.paper) return say(`pesanan ${order.who}: kertasnya ${PAPERS.find((p) => p.id === order.paper)!.name.toLowerCase()}`)
+    if (ribbon.id !== order.ribbon) return say(`pesanan ${order.who}: pitanya ${RIBBONS.find((p) => p.id === order.ribbon)!.name.toLowerCase()}`)
+    snd.fanfare()
+    go('hasil', 3)
+  }
+  // pesanan pelanggan tidak menimpa buket yang dibawa untuk Galih
+  const deliver = () => {
+    noteBouquet(sel, paper.id)
+    if (stars >= 3) setTimeout(() => earn('florist3'), 1200)
+    onOrder(stars)
+  }
+
+  const steps = order ? STEPS.filter((s) => s !== 'kartu') : STEPS
+  const idx = steps.indexOf(step)
   return (
     <div className="florist">
       <ol className="kit-steps fl-steps">
-        {STEPS.map((s, i) => (
+        {steps.map((s, i) => (
           <li key={s} className={i < idx || step === 'hasil' ? 'ok' : i === idx ? 'now' : ''}>
             {s}
           </li>
         ))}
       </ol>
+      {order && step !== 'hasil' && (
+        <p className="fl-order">
+          <b>Pesanan {order.who}:</b> {bouquetText(order)}
+        </p>
+      )}
 
       {step === 'pilih' && (
         <>
+          {offer && <OrderCard who={offer.who} text={bouquetText(offer)} onTake={() => startOrder(offer)} icon="flower" />}
           <p className="florist-lead">Pilih bunga utama buketmu. Tiap bunga punya artinya sendiri.</p>
           <div className="florist-grid" role="radiogroup" aria-label="pilih bunga">
             {FLOWERS.map((x) => (
@@ -336,7 +366,7 @@ export default function Florist({ onDone }: { onDone: () => void }) {
           <BouquetArt stems={stems} onSlot={place} />
           <div className="fl-side">
             <p className="fl-rule">
-              Isi semua 7 tempat — minimal 3 {f.name.toLowerCase()} · {stems.filter(Boolean).length}/7
+              Isi semua 7 tempat — minimal {order?.count ?? 3} {f.name.toLowerCase()} · {stems.filter(Boolean).length}/7
             </p>
             <p>pilih tangkai, lalu ketuk tempat di buket. sisanya bebas: bunga lain, baby's breath, atau daun</p>
             <div className="fl-palette">
@@ -420,8 +450,8 @@ export default function Florist({ onDone }: { onDone: () => void }) {
                 </button>
               </>
             ) : (
-              <button className="px-btn primary" onClick={() => go('kartu', 3)}>
-                lanjut tulis kartu
+              <button className="px-btn primary" onClick={wrapped}>
+                {order ? 'selesaikan pesanan' : 'lanjut tulis kartu'}
               </button>
             )}
           </div>
@@ -465,10 +495,10 @@ export default function Florist({ onDone }: { onDone: () => void }) {
           <div className="fl-side">
             <StarRating n={stars} />
             <p>
-              Bu Melati: {stars >= 3 ? 'cantik sekali! kamu berbakat merangkai.' : stars === 2 ? 'manis! Galih pasti suka.' : 'yang penting dari hati, kan?'}
+              Bu Melati: {stars >= 3 ? 'cantik sekali! kamu berbakat merangkai.' : stars === 2 ? (order ? `manis! ${order.who} pasti suka.` : 'manis! Galih pasti suka.') : 'yang penting dari hati, kan?'}
             </p>
-            <button className="px-btn primary" onClick={finish}>
-              bawa buket ini ♥
+            <button className="px-btn primary" onClick={order ? deliver : finish}>
+              {order ? 'serahkan pesanan ♥' : 'bawa buket ini ♥'}
             </button>
           </div>
         </div>

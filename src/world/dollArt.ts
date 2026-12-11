@@ -4,8 +4,9 @@ import * as THREE from 'three'
 // jadi mata/mulut/pipi selalu menempel di kulit. Gaya: mata oval kecil + satu kilau, alis tipis,
 // hidung garis kecil, mulut kecil, rona pipi dibaur. Satu tekstur per ekspresi (di-cache).
 
-export type Expr = 'neutral' | 'blink' | 'happy' | 'talk' | 'surprised' | 'think' | 'soft'
-export const EXPRS: Expr[] = ['neutral', 'blink', 'happy', 'talk', 'surprised', 'think', 'soft']
+export type Expr = 'neutral' | 'blink' | 'happy' | 'talk' | 'surprised' | 'think' | 'soft' | 'calm'
+// Tokoh utama (princess) selalu bermata terpejam ⌒ ⌒ (konsep #3) di semua ekspresi
+export const EXPRS: Expr[] = ['neutral', 'blink', 'happy', 'talk', 'surprised', 'think', 'soft', 'calm']
 
 export interface FaceSpec {
   skin: string
@@ -22,7 +23,7 @@ export interface FaceSpec {
 // Ukuran kanvas & letak fitur (dalam piksel kanvas 256x256; lihat UV topeng di Chibi.tsx)
 // kepala boneka baru lebih besar: fitur wajah ikut diperbesar
 const FEATURE_ZOOM = 1.32
-const PRINCESS_ZOOM = 1.12
+const PRINCESS_ZOOM = 1.2
 export const FACE = { size: 256, eyeY: 124, eyeDx: 36, browY: 97, noseY: 150, mouthY: 170, cheekY: 152, cheekDx: 54 }
 
 function shadeHex(hex: string, k: number) {
@@ -223,8 +224,7 @@ function drawFace(f: FaceSpec, e: Expr) {
 
 // ---------------------------------------------------------------------------
 // Wajah tokoh utama: digambar 2x lebih tajam (512 px) dengan koordinat yang sama (256).
-// Mata almond besar dengan iris cokelat madu berlapis, dua kilau, bulu mata atas tebal
-// dengan ujung melentik, lipatan kelopak tipis, alis melengkung tipis, bibir mungil merah muda.
+// Mata terpejam tersenyum, rona pipi bergaris, alis melengkung tipis, bibir mungil merah muda.
 function drawPrincess(f: FaceSpec, e: Expr) {
   const c = document.createElement('canvas')
   c.width = c.height = FACE.size * 2
@@ -238,179 +238,61 @@ function drawPrincess(f: FaceSpec, e: Expr) {
   const lash = '#2a1712'
   const k = f.eyes
   const dx = 42
-  const ey = FACE.eyeY + 10
-  const w = 16.5 * k
-  const h = 19 * k
+  const ey = FACE.eyeY + 13
+  const w = 13.6 * k
+  const h = 21.5 * k // tinggi acuan: letak alis, hidung & bibir
   // rona pipi lembut + sedikit kilau
   for (const sd of [-1, 1]) {
-    const cx = 128 + sd * 56
+    const cx = 128 + sd * 58
     const cy = FACE.cheekY + 12
-    const g = x.createRadialGradient(cx, cy, 1, cx, cy, 24)
-    const a = 0.2 + f.blush * 0.3
+    const g = x.createRadialGradient(cx, cy, 2, cx, cy, 27)
+    const a = Math.min(0.95, 0.4 + f.blush * 0.66)
     g.addColorStop(0, `rgba(246,126,146,${a})`)
     g.addColorStop(0.55, `rgba(246,140,156,${a * 0.5})`)
     g.addColorStop(1, 'rgba(246,150,160,0)')
     x.fillStyle = g
     x.beginPath()
-    x.ellipse(cx, cy, 26, 16, 0, 0, Math.PI * 2)
+    x.ellipse(cx, cy, 27, 19, 0, 0, Math.PI * 2)
     x.fill()
-  }
-  // bentuk mata almond: sudut luar sedikit naik
-  const eyeShape = (cx: number, sd: number) => {
-    const ix = cx - sd * w
-    const ox = cx + sd * w
-    x.beginPath()
-    x.moveTo(ix, ey + 2)
-    x.bezierCurveTo(ix + sd * w * 0.2, ey - h * 1.12, ox - sd * w * 0.35, ey - h * 1.12, ox, ey - h * 0.28)
-    x.bezierCurveTo(ox - sd * w * 0.15, ey + h * 0.98, ix + sd * w * 0.3, ey + h * 1.02, ix, ey + 2)
-    x.closePath()
-  }
-  const upperLid = (cx: number, sd: number, lift = 0) => {
-    const ix = cx - sd * w
-    const ox = cx + sd * w
-    x.beginPath()
-    x.moveTo(ix - sd * 1, ey + 1 - lift)
-    x.bezierCurveTo(ix + sd * w * 0.2, ey - h * 1.12 - lift, ox - sd * w * 0.35, ey - h * 1.12 - lift, ox, ey - h * 0.28 - lift)
+    x.strokeStyle = 'rgba(226,78,106,0.78)'
+    x.lineWidth = 2.1
+    for (const o of [-8, 0, 8]) {
+      x.beginPath()
+      x.moveTo(cx + o + 2.6, cy - 5.5)
+      x.lineTo(cx + o - 2.6, cy + 5.5)
+      x.stroke()
+    }
   }
   for (const sd of [-1, 1]) {
     const cx = 128 + sd * dx
-    if (e === 'blink' || e === 'happy') {
-      // mata tertutup: lengkung dengan bulu mata
-      const up = e === 'happy'
-      x.strokeStyle = lash
-      x.lineWidth = 3.4
-      x.beginPath()
-      if (up) {
-        x.moveTo(cx - w, ey + 4)
-        x.quadraticCurveTo(cx, ey - h * 0.85, cx + w, ey + 4)
-      } else {
-        x.moveTo(cx - w, ey + 1)
-        x.quadraticCurveTo(cx, ey + h * 0.62, cx + w, ey + 1)
-      }
-      x.stroke()
-      x.lineWidth = 2.2
-      for (const [o, l] of [
-        [0.98, 7],
-        [0.7, 5],
-      ]) {
-        const px = cx + sd * w * o
-        const py = up ? ey + 2 - (1 - o) * h * 0.9 : ey + 2 + (1 - o) * h * 0.5
-        x.beginPath()
-        x.moveTo(px, py)
-        x.lineTo(px + sd * l * 0.8, py + (up ? -l * 0.5 : l * 0.6))
-        x.stroke()
-      }
-      continue
-    }
-    const big = e === 'surprised' ? 1.08 : 1
-    const look = e === 'think' ? 3.5 : 0
-    x.save()
-    x.translate(cx, ey)
-    x.scale(big, big)
-    x.translate(-cx, -ey)
-    // putih mata
-    eyeShape(cx, sd)
-    x.fillStyle = '#fffaf7'
-    x.fill()
-    x.save()
-    eyeShape(cx, sd)
-    x.clip()
-    // iris berlapis: gelap di atas, madu terang di bawah
-    const icx = cx + look
-    const icy = ey + h * 0.06
-    const rx = w * 0.84
-    const ry = h * 0.95
-    const g = x.createLinearGradient(0, icy - ry, 0, icy + ry)
-    g.addColorStop(0, '#3e2014')
-    g.addColorStop(0.4, '#7a4429')
-    g.addColorStop(0.75, '#c4834a')
-    g.addColorStop(1, '#f2c07a')
-    x.fillStyle = g
-    x.beginPath()
-    x.ellipse(icx, icy, rx, ry, 0, 0, Math.PI * 2)
-    x.fill()
-    x.strokeStyle = 'rgba(30,14,10,0.85)'
-    x.lineWidth = 1.6
-    x.stroke()
-    // pupil
-    x.fillStyle = 'rgba(30,14,9,0.75)'
-    x.beginPath()
-    x.ellipse(icx, icy - 1, rx * 0.36, ry * 0.42, 0, 0, Math.PI * 2)
-    x.fill()
-    // pantulan cahaya hangat di bawah iris
-    x.strokeStyle = 'rgba(255,214,160,0.7)'
-    x.lineWidth = 2.2
-    x.beginPath()
-    x.ellipse(icx, icy, rx * 0.66, ry * 0.7, 0, Math.PI * 0.2, Math.PI * 0.8)
-    x.stroke()
-    // bayangan kelopak di bagian atas mata
-    const sh = x.createLinearGradient(0, ey - h, 0, ey - h * 0.2)
-    sh.addColorStop(0, 'rgba(70,30,30,0.3)')
-    sh.addColorStop(1, 'rgba(70,30,30,0)')
-    x.fillStyle = sh
-    x.fillRect(cx - w - 2, ey - h - 4, w * 2 + 4, h * 0.9)
-    // kelopak setengah turun (ekspresi lembut)
-    if (e === 'soft') {
-      x.fillStyle = f.skin
-      x.fillRect(cx - w - 2, ey - h - 4, w * 2 + 4, h * 0.75)
-    }
-    // kilau: satu besar, satu kecil, satu bintik
-    x.fillStyle = '#ffffff'
-    x.beginPath()
-    x.ellipse(icx + rx * 0.3, icy - ry * 0.38, 4.2 * k, 5.2 * k, -0.4, 0, Math.PI * 2)
-    x.fill()
-    x.beginPath()
-    x.arc(icx - rx * 0.34, icy + ry * 0.4, 2.4 * k, 0, Math.PI * 2)
-    x.fill()
-    x.globalAlpha = 0.85
-    x.beginPath()
-    x.arc(icx + rx * 0.5, icy + ry * 0.12, 1.1 * k, 0, Math.PI * 2)
-    x.fill()
-    x.globalAlpha = 1
-    x.restore()
-    // garis bulu mata atas: tebal, menipis ke sudut dalam, melentik di sudut luar
-    const lift = e === 'soft' ? -h * 0.55 : 0
-    x.strokeStyle = lash
-    x.lineWidth = 3.2
-    upperLid(cx, sd, lift)
-    x.stroke()
+    // Konsep #3: mata SELALU terpejam tersenyum ⌒ ⌒ di semua ekspresi (bicara, berpikir, lembut, ...).
+    // Busur tebal di puncak, runcing di ujung, dua bulu mata pendek melentik di sudut luar. Letaknya agak
+    // rendah: kamera permainan melihat dari atas, jadi mata yang tinggi tertutup poni.
+    const cw = w * 1.08
+    const y0 = ey + 16
+    const rise = cw * 1.25
     x.fillStyle = lash
-    const ox = cx + sd * w
-    const oy = ey - h * 0.28 - lift
+    x.strokeStyle = lash
+    x.lineWidth = 2.4
     x.beginPath()
-    x.moveTo(ox - sd * 6, oy - 3.2)
-    x.quadraticCurveTo(ox + sd * 5, oy - 4.5, ox + sd * 9, oy - 9)
-    x.quadraticCurveTo(ox + sd * 5, oy + 0.5, ox - sd * 1, oy + 1.6)
+    x.moveTo(cx - cw, y0)
+    x.quadraticCurveTo(cx, y0 - rise - 7, cx + cw, y0)
+    x.quadraticCurveTo(cx, y0 - rise + 6, cx - cw, y0)
     x.closePath()
     x.fill()
-    // dua helai bulu mata
-    x.lineWidth = 1.8
+    x.stroke()
+    x.lineWidth = 2.6
     for (const [o, l] of [
-      [0.55, 5],
-      [0.3, 4],
+      [0.98, 7.5],
+      [0.76, 7],
     ]) {
-      const px = cx + sd * w * o
-      const py = ey - h * (1.02 - o * 0.25) - lift
+      const px = cx + sd * cw * o
+      const py = y0 - rise * 0.5 * (1 - o * o)
       x.beginPath()
       x.moveTo(px, py)
-      x.quadraticCurveTo(px + sd * l * 0.5, py - l * 0.9, px + sd * l * 1.1, py - l * 1.1)
+      x.quadraticCurveTo(px + sd * l * 0.6, py - l * 0.1, px + sd * l, py - l * 0.6)
       x.stroke()
     }
-    // lipatan kelopak tipis
-    x.strokeStyle = 'rgba(120,60,50,0.45)'
-    x.lineWidth = 1.3
-    x.beginPath()
-    x.moveTo(cx - sd * w * 0.4, ey - h * 1.12 - 3 - lift)
-    x.quadraticCurveTo(cx + sd * w * 0.3, ey - h * 1.3 - 3 - lift, cx + sd * w * 0.95, ey - h * 0.6 - 3 - lift)
-    x.stroke()
-    // bulu mata bawah tipis di sudut luar
-    x.strokeStyle = 'rgba(60,30,25,0.55)'
-    x.lineWidth = 1.3
-    x.beginPath()
-    x.moveTo(cx + sd * w * 0.15, ey + h * 0.98)
-    x.quadraticCurveTo(cx + sd * w * 0.7, ey + h * 0.9, cx + sd * w * 0.98, ey + h * 0.1)
-    x.stroke()
-    x.restore()
   }
   // alis: tipis, melengkung, menipis ke ujung (bentuk diisi, bukan garis)
   x.fillStyle = f.brow
@@ -420,7 +302,8 @@ function drawPrincess(f: FaceSpec, e: Expr) {
     if (e === 'surprised') y -= 5
     if (e === 'happy') y -= 2
     const inner = e === 'think' && sd > 0 ? -3 : e === 'soft' ? -2.5 : 0
-    x.globalAlpha = 0.85
+    y += h * 0.5 // mata terpejam: alis turun, wajah rileks
+    x.globalAlpha = 0.5
     x.beginPath()
     x.moveTo(cx - sd * 12, y + 3 + inner)
     x.quadraticCurveTo(cx - sd * 1, y - 4.5 + inner * 0.5, cx + sd * 13, y + 1.5)
@@ -434,7 +317,7 @@ function drawPrincess(f: FaceSpec, e: Expr) {
   x.globalAlpha = 0.7
   x.lineWidth = 1.7
   x.beginPath()
-  const ny = ey + h + 9
+  const ny = ey + h - 1
   x.moveTo(126, ny + 1)
   x.quadraticCurveTo(128.5, ny + 2.8, 131, ny + 1)
   x.stroke()
@@ -444,7 +327,7 @@ function drawPrincess(f: FaceSpec, e: Expr) {
   x.arc(128.5, ny - 3, 1.2, 0, Math.PI * 2)
   x.fill()
   // bibir
-  const my = ey + h + 20
+  const my = ey + h + 8
   x.save()
   x.translate(128, my)
   x.scale(1.45, 1.45)
@@ -481,23 +364,19 @@ function drawPrincess(f: FaceSpec, e: Expr) {
     x.quadraticCurveTo(129, my - 0.5, 133, my)
     x.stroke()
   } else {
-    // senyum kecil berbibir merah muda
+    // senyum kecil: satu lengkung dengan sudut terangkat + bayangan bibir merah muda tipis
     x.fillStyle = lip
+    x.globalAlpha = 0.45
     x.beginPath()
-    x.moveTo(122, my - 0.5)
-    x.quadraticCurveTo(128, my - 2.4, 134, my - 0.5)
-    x.quadraticCurveTo(128, my + 5.2, 122, my - 0.5)
+    x.ellipse(128, my + 3.6, 3, 1.1, 0, 0, Math.PI * 2)
     x.fill()
+    x.globalAlpha = 1
     x.strokeStyle = lipD
-    x.lineWidth = 1.6
+    x.lineWidth = 2.6
     x.beginPath()
-    x.moveTo(121.5, my - 1)
-    x.quadraticCurveTo(128, my + 2.6, 134.5, my - 1)
+    x.moveTo(120, my - 3)
+    x.quadraticCurveTo(128, my + 6, 136, my - 3)
     x.stroke()
-    x.fillStyle = 'rgba(255,255,255,0.55)'
-    x.beginPath()
-    x.ellipse(129.5, my + 2.2, 1.6, 0.8, 0, 0, Math.PI * 2)
-    x.fill()
   }
   x.restore()
   const t = new THREE.CanvasTexture(c)
@@ -506,13 +385,145 @@ function drawPrincess(f: FaceSpec, e: Expr) {
   return t
 }
 
+// Renda: satu gelombang (scallop) per ulangan U. V = 0 tepi bawah bergelombang → 1 tempat jahitan.
+// Tepi dipotong alphaTest; lubang renda digambar merah muda (bukan lubang sungguhan) supaya tidak
+// berkedip dari jarak kamera main.
+let lace: THREE.CanvasTexture | null = null
+export function laceTexture() {
+  if (lace) return lace
+  const S = 128
+  const c = document.createElement('canvas')
+  c.width = c.height = S
+  const x = c.getContext('2d')!
+  x.fillStyle = '#ffffff'
+  x.fillRect(0, 0, S, S * 0.62)
+  x.beginPath()
+  x.ellipse(S / 2, S * 0.6, S * 0.5, S * 0.36, 0, 0, Math.PI * 2)
+  x.fill()
+  const hole = '#e8a3b8'
+  // busur benang mengikuti gelombang + lubang kecil di sepanjangnya
+  x.strokeStyle = hole
+  x.lineWidth = 5
+  x.beginPath()
+  x.ellipse(S / 2, S * 0.56, S * 0.36, S * 0.25, 0, 0.12, Math.PI - 0.12)
+  x.stroke()
+  x.fillStyle = hole
+  for (const [px, py, r] of [[0.5, 0.56, 8], [0.33, 0.5, 5.5], [0.67, 0.5, 5.5], [0, 0.4, 6.5], [1, 0.4, 6.5]]) {
+    x.beginPath()
+    x.arc(px * S, py * S, r, 0, Math.PI * 2)
+    x.fill()
+  }
+  // pita jahitan merah muda di pangkal
+  x.fillStyle = '#f7c3d0'
+  x.fillRect(0, S * 0.13, S, S * 0.06)
+  lace = new THREE.CanvasTexture(c)
+  lace.wrapS = THREE.RepeatWrapping
+  lace.colorSpace = THREE.SRGBColorSpace
+  lace.anisotropy = 8
+  return lace
+}
+
+// Lipatan rok: satu lipatan per ulangan U, garis lembut di palung lipatan (letaknya sama dengan fold()
+// di Chibi.tsx), memudar ke arah pinggang.
+let pleat: THREE.CanvasTexture | null = null
+export function pleatTexture() {
+  if (pleat) return pleat
+  const S = 128
+  const c = document.createElement('canvas')
+  c.width = c.height = S
+  const x = c.getContext('2d')!
+  x.fillStyle = '#ffffff'
+  x.fillRect(0, 0, S, S)
+  const at = 0.3727 * S
+  for (const [wide, top, col] of [[15, 0.12, '#f3cfd6'], [5, 0.2, '#d99aa9']] as const) {
+    x.fillStyle = col
+    x.beginPath()
+    x.moveTo(at, top * S)
+    x.quadraticCurveTo(at - wide * 0.3, S * 0.6, at - wide, S)
+    x.lineTo(at + wide, S)
+    x.quadraticCurveTo(at + wide * 0.3, S * 0.6, at, top * S)
+    x.fill()
+  }
+  pleat = new THREE.CanvasTexture(c)
+  pleat.wrapS = THREE.RepeatWrapping
+  pleat.colorSpace = THREE.SRGBColorSpace
+  pleat.anisotropy = 8
+  return pleat
+}
+
+// Rambut hero: empat helai lebar per gambar (U = 4 helai cangkang di Chibi.tsx, V = tinggi di kepala).
+// Alur gelap halus di batas helai, helai tipis di dalamnya, dan pita kilau lembut berujung bulat.
+let strands: THREE.CanvasTexture | null = null
+export const HAIR_BASE = 0.82 // tingkat dasar tekstur (sRGB); warna material dinaikkan supaya kilau bisa lebih terang
+export function hairTexture() {
+  if (strands) return strands
+  const S = 512
+  const c = document.createElement('canvas')
+  c.width = c.height = S
+  const x = c.getContext('2d')!
+  const g = (k: number, a = 1) => `rgba(${Math.round(k * 255)},${Math.round(k * 255)},${Math.round(k * 255)},${a})`
+  x.fillStyle = g(HAIR_BASE)
+  x.fillRect(0, 0, S, S)
+  const Y = (h: number) => (1 - (h + 1.2) / 2.4) * S // tinggi (satuan kepala) → piksel
+  // ujung rambut sedikit lebih tua, menyatu
+  const low = x.createLinearGradient(0, Y(-0.1), 0, Y(-1.1))
+  low.addColorStop(0, g(0.6, 0))
+  low.addColorStop(1, g(0.6, 0.5))
+  x.fillStyle = low
+  x.fillRect(0, Y(-0.1), S, S)
+  let s = 23
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
+  x.lineCap = 'round'
+  // kilau: sederet kapsul tegak yang rapat, panjangnya membentuk lengkung lembut per helai
+  const W = S / 4
+  for (let l = 0; l < 4; l++) {
+    const n = 7
+    for (let i = 0; i < n; i++) {
+      const k = (i + 0.5) / n
+      const arc = Math.sin(k * Math.PI)
+      const cx = (l + 0.1 + k * 0.8) * W
+      const y0 = Y(0.6 + arc * 0.05 + r() * 0.015)
+      const y1 = Y(0.5 - arc * 0.06 - r() * 0.03)
+      for (const [wide, a] of [[W * 0.15, 0.4], [W * 0.085, 0.75]]) {
+        x.strokeStyle = g(1, a)
+        x.lineWidth = wide
+        x.beginPath()
+        x.moveTo(cx, y0)
+        x.lineTo(cx, y1)
+        x.stroke()
+      }
+    }
+  }
+  // alur: meruncing ke akar
+  const groove = (cx: number, top: number, wide: number, k: number) => {
+    x.fillStyle = g(k)
+    for (const o of [-S, 0, S]) {
+      x.beginPath()
+      x.moveTo(cx + o, Y(top))
+      x.quadraticCurveTo(cx + o - wide * 0.5, Y(top - 0.5), cx + o - wide, S)
+      x.lineTo(cx + o + wide, S)
+      x.quadraticCurveTo(cx + o + wide * 0.5, Y(top - 0.5), cx + o, Y(top))
+      x.fill()
+    }
+  }
+  for (let l = 0; l < 4; l++) {
+    groove(l * W, 0.98, 3.4, 0.52)
+    for (const [k, top, wide] of [[0.3, 0.36, 1.7], [0.55, 0.1, 1.5], [0.76, 0.42, 1.7]]) groove((l + k + (r() - 0.5) * 0.08) * W, top, wide, 0.68)
+  }
+  strands = new THREE.CanvasTexture(c)
+  strands.wrapS = THREE.RepeatWrapping
+  strands.colorSpace = THREE.SRGBColorSpace
+  strands.anisotropy = 8
+  return strands
+}
+
 const faceCache = new Map<string, Record<Expr, THREE.CanvasTexture>>()
 export function faceTextures(f: FaceSpec) {
   const key = JSON.stringify(f)
   let hit = faceCache.get(key)
   if (!hit) {
     hit = {} as Record<Expr, THREE.CanvasTexture>
-    for (const e of EXPRS) hit[e] = drawFace(f, e)
+    for (const e of EXPRS) hit[e] = e === 'calm' && !f.princess ? hit.happy : drawFace(f, e)
     faceCache.set(key, hit)
   }
   return hit

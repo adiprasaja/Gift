@@ -4,7 +4,6 @@ import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { LOOKS, type FlowerId } from '../content'
 import { useGame } from '../store'
-import { Cotton } from './Cats'
 import { Chibi } from './Chibi'
 import { Bouquet, FlowerHead } from './Flowers'
 import { CottonToys } from './Toys'
@@ -13,7 +12,10 @@ import { nav } from './nav'
 import { Forest, tuftGeometry, tuftMaterial, type TreeAt, leafPuff } from './Props'
 import { Island, type IslandSpec } from './Terrain'
 import { Meadow, type GrassArea } from './Grass'
-import { canvasTexture, pathCanvas, toon, toonClean, toonMap } from './toon'
+import { Blooms } from './Blooms'
+import { PathEdges } from './Paths'
+import { pathTexture, toon, toonClean, toonMap } from './toon'
+import { LIVE } from './batch'
 import { Swing } from './kit/Swing'
 import { KitMesh } from './kit/KitMesh'
 import { awning, cottageWalls, cottageWindow, doorFrame, gableRoof, ivy, planter, signHangers } from './kit/parts'
@@ -39,15 +41,6 @@ const GPATHS: [number, number, number, number][] = [
 const onGPath = (x: number, z: number, pad = 0.3) =>
   GPATHS.some(([px, pz, w, l]) => Math.abs(x - px) < w / 2 + pad && Math.abs(z - pz) < l / 2 + pad) || Math.hypot(x - FOUNTAIN.x, z - FOUNTAIN.z) < FOUNTAIN.r + 1.3
 
-function useTex(make: () => HTMLCanvasElement, rx: number, rz: number) {
-  return useMemo(() => {
-    const t = canvasTexture(make())
-    t.wrapS = t.wrapT = THREE.RepeatWrapping
-    t.repeat.set(rx, rz)
-    return toonMap(t)
-  }, [make, rx, rz])
-}
-
 export const GARDEN_ISLAND: IslandSpec = { cx: GARDEN.cx, cz: 0, a: 9.4, b: 9.9, n: 9, wob: 0.35, seed: 7 }
 
 function GardenGround() {
@@ -57,6 +50,7 @@ function GardenGround() {
       {GPATHS.map(([x, z, pw, pl], i) => (
         <PathStrip key={i} x={x} z={z} w={pw} l={pl} />
       ))}
+      <PathEdges paths={GPATHS} onPath={onGPath} seed={53} />
       {/* lingkaran batu di sekitar air mancur */}
       <mesh material={toon('#e9dcc0')} position={[FOUNTAIN.x, 0.012, FOUNTAIN.z]} receiveShadow>
         <cylinderGeometry args={[FOUNTAIN.r + 1.1, FOUNTAIN.r + 1.1, 0.02, 40, 1]} />
@@ -66,16 +60,11 @@ function GardenGround() {
 }
 
 function PathStrip({ x, z, w, l }: { x: number; z: number; w: number; l: number }) {
-  const mat = useTex(pathCanvas, w / 2, l / 2)
+  const mat = useMemo(() => toonMap(pathTexture(w / 2, l / 2)), [w, l])
   return (
-    <group>
-      <mesh material={toon('#d9c7a0')} position={[x, 0.006, z]}>
-        <boxGeometry args={[w + 0.16, 0.012, l + 0.16, Math.ceil(w), 1, Math.ceil(l)]} />
-      </mesh>
-      <mesh material={mat} position={[x, 0.014, z]} receiveShadow>
-        <boxGeometry args={[w, 0.012, l, Math.ceil(w), 1, Math.ceil(l)]} />
-      </mesh>
-    </group>
+    <mesh material={mat} position={[x, 0.014, z]} receiveShadow>
+      <boxGeometry args={[w, 0.012, l, Math.ceil(w), 1, Math.ceil(l)]} />
+    </mesh>
   )
 }
 
@@ -278,15 +267,19 @@ function Fountain() {
   const stone = toon('#d8d2c6')
   const stoneDark = toon('#b9b2a5')
   const jet = useRef<THREE.Mesh>(null)
-  const drops = useRef<THREE.Group>(null)
+  const drops = useRef<THREE.InstancedMesh>(null)
+  const dropM = useMemo(() => new THREE.Matrix4(), [])
   useFrame(({ clock }) => {
     const t = clock.elapsedTime
     if (jet.current) jet.current.scale.y = 1 + Math.sin(t * 6) * 0.08
-    drops.current?.children.forEach((c, i) => {
+    const d = drops.current
+    if (!d) return
+    for (let i = 0; i < 8; i++) {
       const k = (t * 0.9 + i / 8) % 1
       const a = (i / 8) * Math.PI * 2
-      c.position.set(Math.cos(a) * (0.1 + k * 0.55), 1.75 + k * 0.35 - k * k * 1.2, Math.sin(a) * (0.1 + k * 0.55))
-    })
+      d.setMatrixAt(i, dropM.makeTranslation(Math.cos(a) * (0.1 + k * 0.55), 1.75 + k * 0.35 - k * k * 1.2, Math.sin(a) * (0.1 + k * 0.55)))
+    }
+    d.instanceMatrix.needsUpdate = true
   })
   const water = toon('#8fd8f2', { emissive: '#5fb8dc' })
   return (
@@ -306,16 +299,12 @@ function Fountain() {
       <mesh material={water} position={[0, 1.415, 0]}>
         <cylinderGeometry args={[0.47, 0.47, 0.03, 20]} />
       </mesh>
-      <mesh ref={jet} material={water} position={[0, 1.6, 0]}>
+      <mesh ref={jet} userData={LIVE} material={water} position={[0, 1.6, 0]}>
         <cylinderGeometry args={[0.035, 0.06, 0.4, 8]} />
       </mesh>
-      <group ref={drops}>
-        {Array.from({ length: 8 }, (_, i) => (
-          <mesh key={i} material={water}>
-            <sphereGeometry args={[0.035, 6, 4]} />
-          </mesh>
-        ))}
-      </group>
+      <instancedMesh ref={drops} args={[undefined, undefined, 8]} material={water} frustumCulled={false}>
+        <sphereGeometry args={[0.035, 6, 4]} />
+      </instancedMesh>
     </group>
   )
 }
@@ -324,7 +313,6 @@ function Fountain() {
 export function FlowerBeds() {
   const wood = toon('#b98252')
   const soil = toon('#7a5236')
-  const stem = toon('#4f9a4a')
   const flowers = useMemo(() => {
     const out: { p: [number, number, number]; c: string }[] = []
     for (const [x, z, w, l, c] of BEDS) {
@@ -351,19 +339,7 @@ export function FlowerBeds() {
           </mesh>
         </group>
       ))}
-      <Instances material={stem} limit={flowers.length}>
-        <cylinderGeometry args={[0.015, 0.015, 0.14, 4]} />
-        {flowers.map((f, i) => (
-          <Instance key={i} position={[f.p[0], f.p[1] - 0.07, f.p[2]]} />
-        ))}
-      </Instances>
-      <Instances limit={flowers.length}>
-        <dodecahedronGeometry args={[0.1, 0]} />
-        <meshBasicMaterial />
-        {flowers.map((f, i) => (
-          <Instance key={i} position={f.p} scale={[1, 0.65, 1]} color={f.c} />
-        ))}
-      </Instances>
+      <Blooms items={flowers} kind="rose" scale={1.15} />
     </group>
   )
 }
@@ -502,13 +478,7 @@ function Scatter() {
   }, [])
   return (
     <group>
-      <Instances limit={flowers.length}>
-        <dodecahedronGeometry args={[0.085, 0]} />
-        <meshBasicMaterial />
-        {flowers.map((f, i) => (
-          <Instance key={i} position={f.p} scale={[1, 0.6, 1]} color={f.c} />
-        ))}
-      </Instances>
+      <Blooms items={flowers} kind="daisy" />
       <Instances material={tuftMaterial()} geometry={tuftGeometry()} limit={tufts.length}>
         {tufts.map((p, i) => (
           <Instance key={i} position={[p[0], 0, p[2]]} rotation={[0, i * 2.4, 0]} scale={0.8 + (i % 5) * 0.12} />
@@ -529,7 +499,6 @@ export default function Garden() {
       <RoseArch />
       <FlowerShop />
       <Melati />
-      <Cotton />
       <CottonToys />
       <Fountain />
       <Benches />

@@ -4,6 +4,8 @@ import * as THREE from 'three'
 import { Cottage, Forest, Mill, type TreeAt } from './Props'
 import { hillGeometry, Island, rng, WATER_Y, type IslandSpec, type Row } from './Terrain'
 import { toon } from './toon'
+import { LIVE } from './batch'
+import { StaticBatch } from './StaticBatch'
 
 // Pemandangan di luar area jelajah: pulau-pulau tetangga, mercusuar, kincir angin,
 // gunung, kapal layar, camar, dan balon udara. Tidak bisa didatangi, tapi membuat
@@ -98,7 +100,7 @@ function Lighthouse({ position }: { position: [number, number, number] }) {
       <mesh material={dark} position={[0, 6.45, 0]}>
         <sphereGeometry args={[0.1, 8, 6]} />
       </mesh>
-      <group ref={beam} position={[0, 5.45, 0]}>
+      <group ref={beam} position={[0, 5.45, 0]} userData={LIVE}>
         {[1, -1].map((s) => (
           <mesh key={s} position={[s * 3.2, 0, 0]} rotation={[0, 0, (s * Math.PI) / 2]}>
             <coneGeometry args={[0.9, 6, 16, 1, true]} />
@@ -254,7 +256,8 @@ export function Sailboat({ center, radius, speed, phase, sail = '#fffaf2', hull 
     g.rotation.z = Math.sin(clock.elapsedTime * 1.2 + phase) * 0.05
   })
   return (
-    <group ref={ref}>
+    <group ref={ref} userData={LIVE}>
+      <StaticBatch>
       <group rotation={[0, Math.PI / 2, 0]}>
         <mesh material={toon(hull)} position={[0, 0.15, 0]} scale={[1.6, 0.35, 0.55]} castShadow>
           <sphereGeometry args={[0.6, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
@@ -274,6 +277,7 @@ export function Sailboat({ center, radius, speed, phase, sail = '#fffaf2', hull 
           <boxGeometry args={[0.32, 0.16, 0.02]} />
         </mesh>
       </group>
+      </StaticBatch>
     </group>
   )
 }
@@ -297,7 +301,7 @@ export function Gulls({ center, r, h, n = 3, speed = 0.25 }: { center: [number, 
     })
   })
   return (
-    <group ref={ref}>
+    <group ref={ref} userData={LIVE}>
       {Array.from({ length: n }, (_, i) => (
         <group key={i}>
           <mesh material={mat} position={[0, 0, 0.18]} rotation={[0.3, 0, 0]}>
@@ -323,7 +327,8 @@ function Balloon({ at }: { at: [number, number, number] }) {
     g.rotation.y = t * 0.1
   })
   return (
-    <group ref={ref}>
+    <group ref={ref} userData={LIVE}>
+      <StaticBatch>
       {stripes.map((c, i) => (
         <mesh key={i} material={toon(c)} position={[0, 2.2, 0]} scale={[1, 1.15, 1]}>
           <sphereGeometry args={[1.4, 6, 12, (i / stripes.length) * Math.PI * 2, (Math.PI * 2) / stripes.length]} />
@@ -340,6 +345,7 @@ function Balloon({ at }: { at: [number, number, number] }) {
       <mesh material={toon('#b98252')} position={[0, -0.1, 0]}>
         <boxGeometry args={[0.5, 0.36, 0.5]} />
       </mesh>
+      </StaticBatch>
     </group>
   )
 }
@@ -352,12 +358,12 @@ export default function Distant() {
     return [
       ...scatterTrees(NORTH, 18, ['round', 'round', 'pine'], 101, northHouses, 1.5),
       ...scatterTrees(LIGHT, 3, ['pine'], 103, (x, z) => Math.hypot(x - LIGHT.cx, z - LIGHT.cz) < 2.6, 0.8),
-      ...scatterTrees(WEST, 34, ['pine', 'pine', 'round'], 107, (x, z) => Math.hypot(x - WEST.cx, z - WEST.cz + 1) < 3.2, 1.2),
+      ...scatterTrees(WEST, 34, ['round', 'round', 'pine'], 107, (x, z) => Math.hypot(x - WEST.cx, z - WEST.cz + 1) < 3.2, 1.2),
       ...scatterTrees(PALM_A, 3, ['palm'], 109, () => false, 1),
       [PALM_B.cx, PALM_B.cz, 1, 'palm'] as TreeAt,
       ...scatterTrees(SOUTH, 5, ['palm'], 113, (x) => Math.abs(x - SOUTH.cx) < 2.5, 1),
       ...scatterTrees(MILL, 7, ['round', 'blossom'], 127, (x, z) => Math.hypot(x - MILL.cx, z - MILL.cz) < 3.2, 1),
-      ...scatterTrees(PEAK, 22, ['pine'], 131, (x, z) => Math.hypot(x - PEAK.cx - 1, z - PEAK.cz) < 6, 1),
+      ...scatterTrees(PEAK, 22, ['pine', 'round'], 131, (x, z) => Math.hypot(x - PEAK.cx - 1, z - PEAK.cz) < 6, 1),
       ...scatterTrees(NE, 8, ['round', 'blossom'], 137, (x, z) => Math.hypot(x - NE.cx, z - NE.cz) < 2, 1),
     ]
   }, [])
@@ -366,7 +372,7 @@ export default function Distant() {
   const roofs = ['#e0745e', '#5a7fb0', '#7fb7a4', '#f2a65a', '#c86b8a', '#e0745e', '#8f7fc9']
   const walls = ['#fff3e2', '#fde2e4', '#e8f4ea', '#fff1c9', '#f4efe6', '#e6f0ff', '#fff3e2']
   return (
-    <group>
+    <StaticBatch cell={30}>
       {/* desa seberang di utara */}
       <Island spec={NORTH} rocks={14} M={140} />
       {[-8, -5.4, -2.6, 2.6, 5.2, 7.8].map((dx, i) => (
@@ -413,6 +419,6 @@ export default function Distant() {
       <Gulls center={[-20, -22]} r={5} h={7} n={2} speed={0.35} />
       <Balloon at={[30, 9, -17]} />
       <Balloon at={[-16, 10, 12]} />
-    </group>
+    </StaticBatch>
   )
 }

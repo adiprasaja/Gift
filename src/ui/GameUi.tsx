@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { toggleAmbient, useAmbient } from '../ambient'
 import { nextLine, useDialog } from '../dialog'
 import { useGame } from '../store'
-import { isPaused, setPaused, usePause, useSettings, type Quality } from '../settings'
+import { useCloud } from '../cloud'
+import { stash } from '../save'
+import { isPaused, setPaused, usePause, useSettings, type PausePage, type Quality } from '../settings'
 import { useFinale } from '../theater'
 import { cancelChallenge, startChallenge, useCh } from '../world/chState'
 import { useNear, type SpotId } from '../world/layout'
@@ -12,6 +14,7 @@ import { interact } from '../world/actions'
 import { LITE } from '../world/quality'
 import './game-ui.css'
 import { Icon, type IconName } from './icons'
+import { ExportPage, ImportPage, LinkPage, SaveSection } from './SavePanel'
 
 // HUD tambahan: tombol jeda + menu jeda (Cara Main, Pengaturan), kompas tujuan, kartu tutorial,
 // dan pintasan keyboard (Esc jeda, M musik, E periksa).
@@ -119,19 +122,20 @@ function restartMinigame() {
 
 export function PauseMenu() {
   const { paused, page } = usePause()
+  const asking = useCloud((c) => c.shown) // pertanyaan "dua simpanan" sedang tampil di tempat yang sama
   const [sure, setSure] = useState<'reset' | 'title' | null>(null)
   useEffect(() => setSure(null), [paused, page])
   const mini = paused ? minigameName() : null
-  const to = (p: 'menu' | 'howto' | 'settings') => usePause.setState({ page: p })
+  const to = (p: PausePage) => usePause.setState({ page: p })
   return (
     <AnimatePresence>
-      {paused && (
+      {paused && !asking && (
         <motion.div className="pause-veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
           <motion.div
-            className="paper-panel pause-panel"
+            className={'paper-panel pause-panel' + (page === 'menu' || page === 'howto' ? '' : ' wide')}
             role="dialog"
             aria-modal="true"
-            aria-label="menu jeda"
+            aria-label={page === 'menu' ? 'menu jeda' : page === 'howto' ? 'cara main' : 'pengaturan'}
             initial={{ scale: 0.94, y: 14 }}
             animate={{ scale: 1, y: 0 }}
             exit={{ scale: 0.96, y: 8 }}
@@ -175,6 +179,7 @@ export function PauseMenu() {
                       setPaused(false)
                       cancelChallenge()
                       useDialog.setState({ lines: [], i: 0, done: null })
+                      stash() // cadangan otomatis: bisa dikembalikan dari Pengaturan › Impor
                       useGame.getState().restart()
                     }}
                   >
@@ -184,7 +189,11 @@ export function PauseMenu() {
               </>
             )}
             {page === 'howto' && <HowTo onBack={() => to('menu')} />}
-            {page === 'settings' && <SettingsPage onBack={() => to('menu')} />}
+            {/* dari layar judul tidak ada menu jeda di belakangnya: kembali = tutup */}
+            {page === 'settings' && <SettingsPage onBack={() => (PAUSABLE.has(useGame.getState().phase) ? to('menu') : setPaused(false))} />}
+            {page === 'export' && <ExportPage onBack={() => to('settings')} />}
+            {page === 'import' && <ImportPage onBack={() => to('settings')} />}
+            {page === 'link' && <LinkPage onBack={() => to('settings')} />}
           </motion.div>
         </motion.div>
       )}
@@ -271,6 +280,7 @@ function SettingsPage({ onBack }: { onBack: () => void }) {
         </div>
       </div>
       <p className="set-note">{LITE ? 'Mode ringan aktif: bayangan & partikel dikurangi supaya HP tetap lancar.' : 'Kalau HP terasa berat, grafis otomatis turun sendiri (bayangan & rumput dikurangi).'}</p>
+      <SaveSection />
       <button className="btn-wood" onClick={onBack}>
         <Icon name="back" size={18} /> kembali
       </button>
@@ -286,6 +296,11 @@ const CARD: [string, number][] = [
   ['T', -Math.PI / 2],
   ['S', Math.PI],
   ['B', Math.PI / 2],
+  // arah antara: pita 135° selalu memuat 3 label, jadi tidak pernah tampak kosong
+  ['TL', -Math.PI / 4],
+  ['TG', -Math.PI * 0.75],
+  ['BD', Math.PI * 0.75],
+  ['BL', Math.PI / 4],
 ]
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const FOV = Math.PI * 0.75 // lebar pita kompas = 135°
@@ -302,15 +317,17 @@ export function Compass({ high = false }: { high?: boolean }) {
       if (!el) return
       const w = el.clientWidth
       const pos = (a: number) => 50 - (wrap(a - live.yaw) / FOV) * 100
+      const goal = el.querySelector<HTMLElement>('.cmp-goal')!
+      const t = live.target
+      const inScene = t && (live.scene === 'room') === t.id.startsWith('in-')
+      // huruf yang persis di bawah hati tujuan memudar dulu supaya keduanya tidak bertumpuk
+      const gp = t && inScene ? Math.min(94, Math.max(6, pos(Math.atan2(live.x - t.x, live.z - t.z)))) : -99
       for (const [i, [, a]] of CARD.entries()) {
         const n = el.children[i] as HTMLElement
         const p = pos(a)
         n.style.left = `${p}%`
-        n.style.opacity = p < 4 || p > 96 ? '0' : '1'
+        n.style.opacity = p < 4 || p > 96 || Math.abs(p - gp) * w < 2000 ? '0' : '1'
       }
-      const goal = el.querySelector<HTMLElement>('.cmp-goal')!
-      const t = live.target
-      const inScene = t && (live.scene === 'room') === t.id.startsWith('in-')
       if (!t || !inScene) {
         goal.style.opacity = '0'
         return
@@ -327,7 +344,6 @@ export function Compass({ high = false }: { high?: boolean }) {
       const nm = t.name ?? PLACE_NAME[t.id] ?? ''
       const text = d < 2 ? `${nm} · di sini` : `${nm} · ${Math.round(d)} m`
       if (label.textContent !== text) label.textContent = text
-      void w
     }
     raf = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(raf)
@@ -336,7 +352,7 @@ export function Compass({ high = false }: { high?: boolean }) {
     <div className={'compass' + (high ? ' high' : '') + (ch || talk ? ' hide' : '')} aria-hidden>
       <div className="cmp-strip" ref={strip}>
         {CARD.map(([n]) => (
-          <b key={n} className="cmp-card">
+          <b key={n} className={'cmp-card' + (n.length > 1 ? ' minor' : '')}>
             {n}
           </b>
         ))}
