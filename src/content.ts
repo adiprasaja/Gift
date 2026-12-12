@@ -179,7 +179,7 @@ export const LOOKS: Record<'her' | 'me' | 'melati' | 'roti' | 'laut' | 'bintang'
   roti: { skin: '#e9bd98', hair: '#5a3a28', hairStyle: 'chef', top: '#fbf5ea', bottom: '#b9825a', shoes: '#6b4a3a', acc: ['apron'], accent: '#f3e3c9', rig: { height: 1.44, build: 'stout', eyes: 0.85, brow: 'bushy', blush: 0.6, smiley: true, beard: 'mustache' } },
   laut: { skin: '#cf9b74', hair: '#e8e2d8', hairStyle: 'cap', top: '#8a6a4a', bottom: '#4c7397', shoes: '#3a3a44', acc: ['scarf'], accent: '#d9583f', rig: { height: 1.34, build: 'elder', eyes: 0.7, brow: 'bushy', blush: 0.3, beard: 'full' } },
   melati: { skin: '#f0c7a2', hair: '#9a948e', hairStyle: 'bun', top: '#86b07f', bottom: '#86b07f', shoes: '#6b4a3a', dress: true, acc: ['apron', 'glasses'], accent: '#f6efe0', rig: { height: 1.34, build: 'elder', eyes: 0.8, blush: 0.45, lashes: true } },
-  her: { skin: '#fbcdb2', hair: '#7a4634', hairStyle: 'princess', top: '#fbd3df', bottom: '#f598ad', shoes: '#e9b949', dress: true, acc: ['tiara', 'necklace'], accent: '#f0c75e', rig: { height: 1.3, build: 'girl', eyes: 1.62, blush: 0.75, lashes: true, princess: true, hero: true } },
+  her: { skin: '#ffe7ea', hair: '#7a4634', hairStyle: 'princess', top: '#fbd3df', bottom: '#f598ad', shoes: '#e9b949', dress: true, acc: ['tiara', 'necklace'], accent: '#f0c75e', rig: { height: 1.3, build: 'girl', eyes: 1.62, blush: 0.75, lashes: true, princess: true, hero: true } },
   me: { skin: '#e7bb95', hair: '#1f1814', hairStyle: 'short', top: '#6f93b8', bottom: '#2f3a4c', shoes: '#efe9df', accent: '#f3eee4', rig: { height: 1.42, build: 'boy', eyes: 0.95, blush: 0.3, hero: true } },
 }
 

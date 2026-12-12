@@ -701,3 +701,60 @@
     transition: none;
   }
 }
+
+/* --- HUD di layar sempit: tidak ada kartu yang saling menutupi ----------- */
+/* landscape < 840px: pita kompas (dan label tujuannya) mengisi sela antara tombol kiri dan panel kunci */
+@media (orientation: landscape) and (max-width: 840px) {
+  .app .compass:not(.high) {
+    left: calc(var(--edge-l) + 98px);
+    right: calc(var(--edge-r) + 288px);
+    width: auto;
+    max-width: 300px;
+    margin-inline: auto;
+    translate: 0 0;
+  }
+}
+@media (orientation: portrait) {
+  /* label tujuan ada di bawah pita: panel kunci dan baris-baris di bawahnya turun 12px */
+  .app .hud {
+    top: calc(var(--edge-t) + 66px) !important;
+  }
+  .app .heart-count {
+    top: calc(var(--edge-t) + 120px) !important;
+  }
+  .app .mission-chip {
+    top: calc(var(--edge-t) + 118px);
+  }
+  .app .errand-chip,
+  .app .order-chip {
+    top: calc(var(--edge-t) + 170px) !important;
+  }
+  .app .quest {
+    top: calc(var(--edge-t) + 66px) !important;
+    max-width: min(300px, calc(100% - var(--edge-l) - var(--edge-r) - 190px)) !important;
+  }
+  .app .toast {
+    top: calc(var(--edge-t) + 230px) !important;
+  }
+}
+/* HP tegak paling sempit: kartu tujuan satu baris penuh di bawah tombol misi */
+@media (orientation: portrait) and (max-width: 374px) {
+  .app .compass,
+  .app .compass.high {
+    left: calc(var(--edge-l) + 94px);
+    right: calc(var(--edge-r) + 102px);
+    width: auto;
+    translate: 0 0;
+  }
+  .app .quest {
+    top: calc(var(--edge-t) + 176px) !important;
+    max-width: calc(100% - var(--edge-l) - var(--edge-r)) !important;
+  }
+  .app .errand-chip,
+  .app .order-chip {
+    top: calc(var(--edge-t) + 236px) !important;
+  }
+  .app .toast {
+    top: calc(var(--edge-t) + 292px) !important;
+  }
+}

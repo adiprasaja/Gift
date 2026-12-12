@@ -7,6 +7,27 @@ THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars
   .replace('float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;', 'float offset = x * 0.0;')
   .replace('const float StartCompression = 0.8 - 0.04;', 'const float StartCompression = 0.86;')
 
+// PCF bawaan membaca shadow map 17x per piksel. Gaya cel hanya butuh tepi tegas yang halus: 4 sampel berbobot
+// bilinear (B2) memberi gradasi menerus selebar 1 texel, lalu diambang di shader paint().
+{
+  const src = THREE.ShaderChunk.shadowmap_pars_fragment
+  const a = src.indexOf('vec2 texelSize', src.indexOf('defined( SHADOWMAP_TYPE_PCF )'))
+  const b = src.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )')
+  THREE.ShaderChunk.shadowmap_pars_fragment =
+    src.slice(0, a) +
+    `vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+			vec2 st = shadowCoord.xy * shadowMapSize - 0.5;
+			vec2 f = fract( st );
+			vec2 o = ( floor( st ) + 0.5 ) * texelSize;
+			shadow = mix(
+				mix( texture2DCompare( shadowMap, o, shadowCoord.z ), texture2DCompare( shadowMap, o + vec2( texelSize.x, 0.0 ), shadowCoord.z ), f.x ),
+				mix( texture2DCompare( shadowMap, o + vec2( 0.0, texelSize.y ), shadowCoord.z ), texture2DCompare( shadowMap, o + texelSize, shadowCoord.z ), f.x ),
+				f.y );
+
+		` +
+    src.slice(b)
+}
+
 // Semua objek memakai material toon. Gaya "lukisan hangat" (ala film animasi) dipasang sekali
 // di prototype MeshToonMaterial, jadi berlaku untuk SEMUA material toon (termasuk JSX & clone):
 // - ramp cahaya lembut, bayangan bernada biru-ungu (bukan abu), sisi terang sedikit keemasan
@@ -324,31 +345,63 @@ export function grassCanvas() {
       x.fill()
     })
   }
-  // goresan helai: V kecil
-  x.lineCap = 'round'
-  for (let i = 0; i < 90; i++) {
-    x.strokeStyle = r() < 0.55 ? 'rgba(98,154,70,.6)' : 'rgba(186,220,124,.7)'
-    x.lineWidth = 2
-    const [px, py, h] = [r() * S, r() * S, 5 + r() * 6]
+  // Fase 2 (A4): rumput pendek dilukis — rumpun 3-5 helai melengkung yang meruncing (dulu goresan "V"
+  // tunggal yang terbaca seperti cacat/coretan). Dua lapis: bayangan dulu, helai terang di atasnya.
+  const blade = (bx: number, by: number, h: number, lean: number, w: number) => {
+    x.beginPath()
+    x.moveTo(bx - w, by)
+    x.quadraticCurveTo(bx - w * 0.3 + lean * 0.4, by - h * 0.6, bx + lean, by - h)
+    x.quadraticCurveTo(bx + w * 0.3 + lean * 0.4, by - h * 0.55, bx + w, by)
+    x.closePath()
+    x.fill()
+  }
+  for (let i = 0; i < 150; i++) {
+    const [px, py] = [r() * S, r() * S]
+    const n = 3 + Math.floor(r() * 3)
+    const dark = r() < 0.5
+    const blades: [number, number, number][] = []
+    for (let k = 0; k < n; k++) blades.push([(k - (n - 1) / 2) * 2.6 + (r() - 0.5), 6 + r() * 6, (k - (n - 1) / 2) * 1.6 + (r() - 0.5) * 2])
     wrap((ox, oy) => {
+      x.fillStyle = dark ? 'rgba(104,160,72,.55)' : 'rgba(118,170,78,.45)'
+      for (const [dx, h, lean] of blades) blade(px + ox + dx + 0.8, py + oy + 0.8, h, lean, 1.3)
+      x.fillStyle = dark ? 'rgba(132,184,86,.7)' : 'rgba(184,220,122,.75)'
+      for (const [dx, h, lean] of blades) blade(px + ox + dx, py + oy, h * 0.92, lean, 1.1)
+    })
+  }
+  // bunga liar kecil (putih/kuning/merah muda), jarang: memberi warna seperti konsep tanpa draw call baru
+  const petals = ['#fffaf0', '#ffe48a', '#ffc2d4', '#fffaf0']
+  for (let i = 0; i < 26; i++) {
+    const [px, py, k] = [r() * S, r() * S, 2.2 + r() * 1.2]
+    const col = petals[Math.floor(r() * petals.length)]
+    wrap((ox, oy) => {
+      x.fillStyle = 'rgba(80,130,60,.35)'
       x.beginPath()
-      x.moveTo(px + ox - 3, py + oy - h)
-      x.lineTo(px + ox, py + oy)
-      x.lineTo(px + ox + 3.5, py + oy - h * 0.8)
-      x.stroke()
+      x.arc(px + ox + 0.8, py + oy + 1, k * 1.6, 0, Math.PI * 2)
+      x.fill()
+      x.fillStyle = col
+      for (let p = 0; p < 5; p++) {
+        const a = (p / 5) * Math.PI * 2
+        x.beginPath()
+        x.arc(px + ox + Math.cos(a) * k, py + oy + Math.sin(a) * k, k * 0.75, 0, Math.PI * 2)
+        x.fill()
+      }
+      x.fillStyle = '#f2b23c'
+      x.beginPath()
+      x.arc(px + ox, py + oy, k * 0.55, 0, Math.PI * 2)
+      x.fill()
     })
   }
   return c
 }
 
-// Jalan tanah cokelat muda (konsep: #ebbe8d terang, #d7aa7b tengah): bercak halus + bintik kecil.
+// Jalan tanah krem netral (matahari siang sudah hangat: cokelat muda konsep tampil oranye di layar): bercak halus + bintik kecil.
 // Batu aslinya geometri (Paths.tsx), jadi teksturnya sengaja tenang.
 export function pathCanvas() {
   const S = 256
   const c = document.createElement('canvas')
   c.width = c.height = S
   const x = c.getContext('2d')!
-  x.fillStyle = '#d3a673'
+  x.fillStyle = '#cbb08e'
   x.fillRect(0, 0, S, S)
   let s = 11
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
@@ -364,8 +417,8 @@ export function pathCanvas() {
         }
     }
   }
-  blob(12, 16, 30, () => (r() < 0.5 ? 'rgba(224,184,134,.5)' : 'rgba(194,146,98,.35)'))
-  blob(34, 1.2, 2.4, () => (r() < 0.5 ? 'rgba(160,112,72,.6)' : 'rgba(240,212,170,.75)'))
+  blob(12, 16, 30, () => (r() < 0.5 ? 'rgba(219,196,162,.5)' : 'rgba(182,152,118,.35)'))
+  blob(34, 1.2, 2.4, () => (r() < 0.5 ? 'rgba(148,118,90,.6)' : 'rgba(238,220,190,.75)'))
   return c
 }
 

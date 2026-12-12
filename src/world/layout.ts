@@ -5,7 +5,7 @@ import type { EvidenceId } from '../content'
 // x ke kanan, z ke arah kamera. Satu unit kira-kira satu meter; karakter tingginya ~1.2.
 
 export type Scene = 'village' | 'room'
-export type SpotId = EvidenceId | 'house' | 'arcade' | 'photobooth' | 'florist' | 'mochi' | 'roti' | 'laut' | 'kid' | 'in-me' | 'in-letter' | 'in-cake' | 'in-laptop' | 'in-tv' | 'in-door' | 'in-popcorn'
+export type SpotId = EvidenceId | 'house' | 'arcade' | 'photobooth' | 'florist' | 'mochi' | 'roti' | 'laut' | 'kid' | 'in-me' | 'in-letter' | 'in-cake' | 'in-laptop' | 'in-tv' | 'in-door' | 'in-popcorn' | 'bench' | 'ride' | 'antar'
 
 export interface Spot {
   id: SpotId
@@ -105,7 +105,7 @@ export function keepClear(x: number, z: number, pad = 0) {
 
 // lampu taman: di luar bibir jalan (≥0.9 m dari tepi) supaya tidak berdiri di depan kamera
 export const LAMPS: [number, number][] = [
-  [2.1, 8], [-2.1, 4.4], [2.1, 1.9], [5, 2.7], [-5, 2.7],
+  [1.95, 9.45], [-2.1, 4.4], [2.1, 1.9], [5, 2.7], [-5, 2.7],
   [-11, 2.7], [-18, -0.3], [-14.3, -4.5], [-17.8, -11], [-10, -14.2], [-3, -17.8], [3.6, -14.2], [8.1, -9], [-21.5, -12],
 ]
 
@@ -188,7 +188,7 @@ export const BEDS: [number, number, number, number, string][] = [
   [21.6, -3.3, 2.4, 1, '#ff6b6b'],
   [31.4, -3.3, 2.4, 1, '#ffffff'],
   // taman bunga di pulau utama
-  [4.9, 10.1, 3, 1.1, '#ff8fab'],
+  [3.05, 10.7, 1.9, 1, '#ff8fab'], // di kiri bingkai titik awal, di belakang lampu
   [-5.9, 4.5, 2.6, 1.1, '#ffd166'],
 ]
 // Semak pagar (kotak) di taman, termasuk sudut persembunyian Cotton.
@@ -250,6 +250,7 @@ const village: Layout = {
     { x: 1.4, z: 11.2, r: 0.25 }, // kotak surat
     { x: -0.8, z: -4.15, r: 0.1 }, // tiang teras rumah
     { x: 0.8, z: -4.15, r: 0.1 },
+    { x: -2.45, z: -3.25, r: 0.4 }, // Fase 3: titik hias kursi teras (rumput kiri teras)
     { x: FOUNTAIN.x, z: FOUNTAIN.z, r: FOUNTAIN.r }, // air mancur
     { x: ROTI[0], z: ROTI[1], r: 0.3 }, // Pak Roti
     { x: 27.4, z: -3.7, r: 0.3 }, // Bu Melati
@@ -306,6 +307,9 @@ const village: Layout = {
     { id: 'roti', at: ROTI, stand: [ROTI[0], ROTI[1] + 1.4], face: Math.PI },
     { id: 'laut', at: [PIER.x1 + 0.05, PIER.z], stand: [PIER.x1 + 1.4, PIER.z], face: -Math.PI / 2 },
     { id: 'kid', at: KID, stand: [KID[0] - 1.35, KID[1] + 0.3], face: Math.PI / 2 },
+    // Fase 2 (mekanik santai): bangku di panggung istirahat jembatan selatan (C1) & motor bebas (C3)
+    { id: 'bench', at: [-1.6, 18.9], stand: [-0.55, 18.9], face: -Math.PI / 2 },
+    { id: 'ride', at: MOTOR, stand: [MOTOR[0] - 1.4, MOTOR[1]], face: Math.PI / 2 },
   ],
 }
 
@@ -326,6 +330,9 @@ const room: Layout = {
     { x: -4.0, z: 3.05, r: 0.4 }, // tumpukan kado
     { x: -1.4, z: 4.2, r: 0.32 }, // bantal duduk
     { x: 4.42, z: DOOR_Z + 1.25, r: 0.35 }, // rak sepatu
+    // Fase 3 titik hias tetap (pojok, selalu jauh dari sofa/layar/finale): menara kucing & tanaman pojok
+    { x: -4.05, z: -1.75, r: 0.38 },
+    { x: 2.95, z: -2.6, r: 0.25 },
   ],
   boxes: [
     { x0: -2.8, x1: 2.8, z0: -3.8, z1: -3.1 }, // panggung layar

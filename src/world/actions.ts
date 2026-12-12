@@ -1,3 +1,5 @@
+import { useCozy } from '../cozy'
+import { startRide } from './Cozy'
 import { CHAPTERS, EVIDENCE, flowerOf, HEART_LINES, PLACES, STORY, TEXT, type ChapterId, type EvidenceId } from '../content'
 import { earn } from '../stickers'
 import { CH_INFO, cancelChallenge, startChallenge, useCh } from './chState'
@@ -15,6 +17,7 @@ import type { KitchenResult } from '../apps/Bakery'
 import { giveSticker, progress } from '../daily'
 import { bouquetText, cakeText, ensureOrders, nextOrder, ordersOpen, type Shop } from '../orders'
 import { earnExtra } from '../stickers'
+import { destOf, offerDelivery, THANKS as DELIVER_THANKS, wobbleLine } from '../delivery'
 import { HEARTS, spotOf, TOYS, toysGot, type SpotId } from './layout'
 
 type G = ReturnType<typeof useGame.getState>
@@ -62,6 +65,12 @@ export function spotLive(id: SpotId, g: G): boolean {
       return g.wished && !g.letterRead
     case 'in-laptop':
       return g.letterRead
+    case 'bench':
+      return g.flags.includes('concluded')
+    case 'ride':
+      return g.solved.includes('route') && !useCozy.getState().ride
+    case 'antar':
+      return false // bukan tempat tetap: diserahkan otomatis saat pemain sampai (world/Delivery.tsx)
   }
 }
 
@@ -81,6 +90,11 @@ export function spotMarked(id: SpotId, g: G): boolean {
     case 'in-tv':
       return g.gave && !g.watched
     case 'in-popcorn':
+      return false
+    case 'bench':
+      // tanda ✦ sampai ketiga waktu pernah dilihat
+      return g.flags.includes('concluded') && ![0, 1, 2].every((k) => g.flags.includes('tod-' + k))
+    case 'ride':
       return false
     default:
       return spotLive(id, g)
@@ -119,6 +133,12 @@ export function spotLabel(id: SpotId): string {
       return 'Keluar'
     case 'in-popcorn':
       return 'ambil · Popcorn'
+    case 'bench':
+      return 'duduk · pilih waktu'
+    case 'ride':
+      return 'naik · Motor'
+    case 'antar':
+      return 'antar pesanan'
   }
 }
 
@@ -173,6 +193,13 @@ export function interact(id: SpotId) {
         sfx('fx_paper_tap')
         g.go('lock')
       }
+      return
+    case 'bench':
+      sfx('fx_pop', 0.4)
+      useCozy.setState({ picker: true })
+      return
+    case 'ride':
+      startRide()
       return
     case 'arcade':
     case 'photobooth':
@@ -351,6 +378,7 @@ export function finishOrder(shop: Shop, stars: number) {
   useGame.getState().show(null)
   const coins = Math.max(1, Math.min(3, stars))
   useGame.getState().addCoins(coins)
+  const done = useGame.getState().orders[shop]
   nextOrder(shop)
   const { orders } = useGame.getState()
   // tiap pesanan ke-5 ada bonus stiker
@@ -368,9 +396,36 @@ export function finishOrder(shop: Shop, stars: number) {
         [shop, pick(THANKS)],
         ['narrator', `Kamu dapat ${coins} hati bonus${bonus ? ` dan ${bonus}` : ''}. (${orders.total} pesanan selesai)`],
         [shop, `Eh, ada pesanan baru dari ${who}: ${next}. Mampir lagi kalau sempat, ya!`],
-      ]),
+      ], () => {
+        // C3: boleh diantar sendiri (opsional). Hadiah di atas sudah final, tidak bergantung pada antaran.
+        if (done && !offerDelivery({ who: done.who, kind: shop === 'roti' ? 'kue' : 'buket', stars })) toast(`pesanan untuk ${done.who} dibawa Pak Pos ya, kamu masih membawa antaran lain`, 2800)
+      }),
     500,
   )
+}
+
+// C3: pesanan sampai di tangan penerima (dipanggil world/Delivery.tsx saat pemain tiba)
+export function finishDelivery(peak: number) {
+  const g = useGame.getState()
+  const d = g.delivery
+  if (!d) return
+  const n = g.delivered + 1
+  useGame.setState({ delivery: null, delivered: n })
+  g.addCoins(1)
+  snd.fanfare()
+  const [x, z] = destOf(d.who)
+  burst(x, 1, z)
+  if (n >= 5) earnExtra('antar5')
+  say([
+    ['narrator', DELIVER_THANKS[d.who] ?? `${d.who} senang sekali menerima pesanannya!`],
+    ['narrator', `${wobbleLine(d.kind, peak)} · +1 hati bonus (${n} kali mengantar sendiri)`],
+  ])
+}
+export function giveToPost() {
+  const d = useGame.getState().delivery
+  if (!d) return
+  useGame.setState({ delivery: null })
+  toast(`pesanan untuk ${d.who} dititipkan ke Pak Pos. tetap sampai, tetap senang ♥`, 2800)
 }
 export function finishFishing() {
   const g = useGame.getState()

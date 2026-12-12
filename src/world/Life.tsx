@@ -1,6 +1,7 @@
 import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Look } from '../content'
 import { toast } from '../toast'
 import { talking } from '../dialog'
@@ -77,45 +78,35 @@ function Walker({ w, i }: { w: (typeof WARGA)[number]; i: number }) {
   )
 }
 
-// burung: sayap dua bilah yang mengepak, terbang berputar lebar
+// burung: sayap dua bilah yang mengepak, terbang berputar lebar. 7 burung × 2 sayap = satu InstancedMesh.
+const BIRDS = 7
+const birdM = new THREE.Matrix4()
+const birdR = new THREE.Matrix4()
+const birdE = new THREE.Euler()
+const wingGeometry = (() => {
+  let g: THREE.BufferGeometry | null = null
+  // bilah + sendi kecil di badan; sayap seberang = bilah yang sama diputar 180°
+  return () => (g ??= mergeGeometries([new THREE.BoxGeometry(0.06, 0.02, 0.44).translate(0, 0, 0.22), new THREE.BoxGeometry(0.02, 0.02, 0.02)]))
+})()
 function Birds() {
-  const ref = useRef<THREE.Group>(null)
-  const wing = toon('#5a5560')
-  const N = 7
+  const ref = useRef<THREE.InstancedMesh>(null)
   useFrame(({ clock }) => {
-    const g = ref.current
-    if (!g) return
+    const m = ref.current
+    if (!m) return
     const t = clock.elapsedTime
-    g.children.forEach((b, k) => {
+    for (let k = 0; k < BIRDS; k++) {
       const a = t * 0.07 + (k % 4) * 0.12
       const r = 34 + (k % 3) * 2
-      b.position.set(-4 + Math.cos(a) * r + (k % 2) * 1.2, 15 + Math.sin(t * 0.5 + k) * 0.6 + k * 0.25, -4 + Math.sin(a) * r + k * 0.8)
-      b.rotation.y = -a - Math.PI / 2
       const f = Math.sin(t * 9 + k * 1.7) * 0.6
-      ;(b.children[0] as THREE.Object3D).rotation.x = f
-      ;(b.children[1] as THREE.Object3D).rotation.x = -f
-    })
+      for (let side = 0; side < 2; side++) {
+        birdM.makeRotationY(-a - Math.PI / 2 + side * Math.PI).multiply(birdR.makeRotationFromEuler(birdE.set(f, 0, 0)))
+        birdM.setPosition(-4 + Math.cos(a) * r + (k % 2) * 1.2, 15 + Math.sin(t * 0.5 + k) * 0.6 + k * 0.25, -4 + Math.sin(a) * r + k * 0.8)
+        m.setMatrixAt(k * 2 + side, birdM)
+      }
+    }
+    m.instanceMatrix.needsUpdate = true
   })
-  return (
-    <group ref={ref}>
-      {Array.from({ length: N }, (_, k) => (
-        <group key={k}>
-          <mesh material={wing} position={[0, 0, 0]}>
-            <boxGeometry args={[0.02, 0.02, 0.02]} />
-            <mesh material={wing} position={[0, 0, 0.22]}>
-              <boxGeometry args={[0.06, 0.02, 0.44]} />
-            </mesh>
-          </mesh>
-          <mesh material={wing}>
-            <boxGeometry args={[0.02, 0.02, 0.02]} />
-            <mesh material={wing} position={[0, 0, -0.22]}>
-              <boxGeometry args={[0.06, 0.02, 0.44]} />
-            </mesh>
-          </mesh>
-        </group>
-      ))}
-    </group>
-  )
+  return <instancedMesh ref={ref} args={[wingGeometry(), toon('#5a5560'), BIRDS * 2]} frustumCulled={false} raycast={() => {}} />
 }
 
 export default function Life() {

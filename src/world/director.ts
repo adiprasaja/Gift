@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { HOOKS } from '../hooks'
 import type { Speaker } from '../content'
 import { useDialog, useChapter } from '../dialog'
 import { useFinale, useShot } from '../theater'
@@ -178,6 +179,8 @@ const BEHIND: [number, number][] = [
 export const regionShot = { center: [0, 0] as [number, number], from: [0, 10, 10] as [number, number, number] }
 // shot "lihat ke sana" untuk tantangan (posisi kamera & titik pandang diisi pemanggil)
 export const lookShot = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 50 }
+// alat bukti (dev saja): shot "look" dengan durasi panjang untuk screenshot close-up tokoh
+if (HOOKS) Object.assign(window, { __look: lookShot, __useShot: useShot })
 
 // Shot sementara yang dipicu kejadian (gulungan didapat, kartu bab, masuk ruangan).
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches

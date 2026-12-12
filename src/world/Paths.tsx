@@ -72,6 +72,7 @@ function stoneGeometry(detail: number) {
 }
 
 const STONES = ['#c3b7ac', '#b1a69f', '#d2c6b9', '#a49a96']
+const BLOOMS = ['#fffaf0', '#ffe27a', '#ffc4d6', '#fffaf0', '#f7b2c8']
 
 // garis tepi batu: hull terbalik ber-instance (1 draw call per jenis batu). Tebalnya dalam satuan batu,
 // jadi kerikil kecil otomatis bergaris lebih tipis.
@@ -95,7 +96,7 @@ export function PathEdges({ paths, onPath, seed = 17 }: { paths: Path[]; onPath:
   const { tufts, stones, pebbles } = useMemo(() => {
     const r = rng(seed)
     const tufts: [number, number, number, number][] = [] // x, z, putaran, skala
-    const stones: [number, number, number, number][] = [] // x, z, ukuran, acak
+    const stones: [number, number, number, number, number?][] = [] // x, z, ukuran, acak, 1 = bunga kecil
     const pebbles: typeof stones = [] // kerikil: geometri 20 segitiga saja
     for (const [x, z, w, l] of paths) {
       const along = l > w
@@ -108,6 +109,13 @@ export function PathEdges({ paths, onPath, seed = 17 }: { paths: Path[]; onPath:
           const [px, pz] = put(d + (r() - 0.5) * 0.08, sd * (half + 0.03 + r() * 0.06))
           if (onPath(px, pz, -0.03)) continue // persimpangan: tanpa rumput di tengah jalan
           tufts.push([px, pz, yaw + (r() - 0.5) * 0.5, 0.85 + r() * 0.5])
+        }
+        // Fase 2 (A4): bunga kecil di tepi jalan, masuk batch kerikil yang sudah ada (20 segitiga, tanpa draw call baru)
+        for (let d = -len / 2 + r() * 1.2; d < len / 2; d += 1.1 + r() * 1.6) {
+          const [px, pz] = put(d, sd * (half + 0.1 + r() * 0.12))
+          if (onPath(px, pz, -0.05)) continue
+          const n = 1 + Math.floor(r() * 3)
+          for (let i = 0; i < n; i++) pebbles.push([px + (r() - 0.5) * 0.22, pz + (r() - 0.5) * 0.22, 0.032 + r() * 0.014, r(), 1])
         }
         // batu tepi: bergerombol 1–3, berselang-seling
         for (let d = -len / 2 + r(); d < len / 2; d += 0.75 + r() * 1.0) {
@@ -169,7 +177,13 @@ export function PathEdges({ paths, onPath, seed = 17 }: { paths: Path[]; onPath:
     }
     for (const [S, list] of [[stone.current, stones], [pebble.current, pebbles], [stoneInkRef.current, stones], [pebbleInkRef.current, pebbles]] as const) {
       if (!S) continue
-      list.forEach(([x, z, s, h], i) => {
+      list.forEach(([x, z, s, h, bloom], i) => {
+        if (bloom) {
+          // kuntum bulat pipih di atas jumbai rumput: putih / kuning / merah muda
+          S.setMatrixAt(i, m.compose(new THREE.Vector3(x, 0.085 + h * 0.03, z), q.setFromEuler(e.set(0, h * 40, 0)), new THREE.Vector3(s, s * 0.6, s)))
+          S.setColorAt(i, c.set(BLOOMS[Math.floor(h * 89) % BLOOMS.length]))
+          return
+        }
         S.setMatrixAt(i, m.compose(new THREE.Vector3(x, 0.018 + s * 0.36, z), q.setFromEuler(e.set(0, h * 40, 0)), new THREE.Vector3(s * (1.05 + h * 0.3), s * 0.82, s)))
         S.setColorAt(i, c.set(STONES[Math.floor(h * 97) % STONES.length]))
       })

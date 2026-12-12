@@ -58,6 +58,30 @@ export function outline() {
   return m
 }
 
+// Fase 2 (A1): garis tepi tokoh TIPIS & STABIL DI LAYAR. Hull lama didorong 0.011 m tetap: dari dekat jadi
+// tebal (±6 px di close-up), dari jauh hilang. Sekarang tebal hull = jarak kamera × INK_K, jadi ±1,6 px
+// layar di jarak berapa pun (dibatasi supaya tidak lenyap/menebal di kasus ekstrem). INK_K diisi tiap frame
+// dari fov & tinggi kanvas (lihat useFrame Chibi). Kucing masih memakai outline() lama sampai disetujui.
+export const INK_K = { value: 0.0014 }
+const INK_PX = 1.6
+let dollInkMat: THREE.MeshBasicMaterial | null = null
+function dollInk() {
+  if (dollInkMat) return dollInkMat
+  const m = new THREE.MeshBasicMaterial({ color: '#4a2a22', side: THREE.BackSide })
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uInkK = INK_K
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uInkK;').replace(
+      '#include <begin_vertex>',
+      // jarak ke titik asal objek (kulit tokoh: pusat boneka) → tebal sama untuk seluruh tokoh
+      `float inkD = distance( cameraPosition, ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz );
+	vec3 transformed = vec3( position ) + normalize( normal ) * clamp( inkD * uInkK, 0.0026, 0.012 );`,
+    )
+  }
+  m.customProgramCacheKey = () => 'dollInk2'
+  dollInkMat = m
+  return m
+}
+
 function shade(hex: string, k: number) {
   const c = new THREE.Color(hex)
   const h = { h: 0, s: 0, l: 0 }
@@ -149,9 +173,10 @@ function headSoft(v: THREE.Vector3) {
   let y = v.y / r
   const z = v.z / r
   let k = 1
-  if (y < 0) k = 1 - 0.15 * y * y - 0.06 * y * y * y * y
-  const cheek = 1 + 0.085 * Math.exp(-((y + 0.28) ** 2) / 0.08) * Math.max(0, z * 0.6 + 0.4)
-  y *= y < 0 ? 0.88 : 0.99 // wajah lebih pendek: dagu naik, fitur wajah mengisi wajah
+  // Fase 2: dagu membulat (dulu 0.15y²+0.06y⁴ → rahang bersudut "V" dari depan), pipi lebih penuh
+  if (y < 0) k = 1 - 0.08 * y * y - 0.03 * y * y * y * y
+  const cheek = 1 + 0.1 * Math.exp(-((y + 0.3) ** 2) / 0.09) * Math.max(0, z * 0.6 + 0.4)
+  y *= y < 0 ? 0.86 : 0.99 // wajah lebih pendek: dagu naik, fitur wajah mengisi wajah
   v.set(x * k * cheek * r, y * r, (z < 0 ? z * 1.03 : z * 0.97) * k * r)
 }
 function deform(g: THREE.BufferGeometry, fn: (v: THREE.Vector3) => void) {
@@ -507,7 +532,7 @@ function plan(look: Look, rig: Rig): Plan {
     // atas mata; tirai bob mulus mengelilingi kepala sampai bawah dagu, ujungnya membulat.
     const bangs = hairShell({
       edges: [-1.22, -0.9, -0.56, -0.22, 0.1, 0.44, 0.82, 1.22],
-      tips: [-0.42, 0.05, 0.2, 0.25, 0.2, 0.09, -0.4],
+      tips: [-0.36, 0.11, 0.26, 0.31, 0.26, 0.15, -0.34], // Fase 2: poni sedikit naik → alis & mata terlihat dari kamera atas
       prof: [[0.02, 1.15], [0.42, 1.09], [0.8, 0.88], [1.04, 0.56], [1.14, 0.22], [1.15, -0.1], [1.13, -0.5]],
       notch: 0.15,
       bulge: 0.03,
@@ -519,21 +544,24 @@ function plan(look: Look, rig: Rig): Plan {
       sink: 0.15,
     })
     hair.push({ g: toHead(bangs), m: 'hair', ink: true })
-    const n = 14
+    // Fase 2 (A1): bob MEMBULAT dengan ujung MASUK (konsep #3). Dulu profilnya terus melebar sampai bawah
+    // bahu (tirai lurus berujung kotak). Sekarang paling lebar di pipi, lalu melengkung ke dalam dan berhenti
+    // sedikit di bawah dagu; helai lebih sedikit & sela lebih dangkal → satu massa bulat, ujungnya membulat.
+    const n = 12
     const a0 = 0.76
-    const edges = Array.from({ length: n + 1 }, (_, i) => a0 + (i / n) * (Math.PI * 2 - a0 * 2) + (i > 0 && i < n ? Math.sin(i * 2.3) * 0.045 : 0))
-    const tips = Array.from({ length: n }, (_, i) => -0.97 + Math.sin(i * 1.9 + 0.6) * 0.05 + (i === 0 || i === n - 1 ? 0.2 : 0))
+    const edges = Array.from({ length: n + 1 }, (_, i) => a0 + (i / n) * (Math.PI * 2 - a0 * 2) + (i > 0 && i < n ? Math.sin(i * 2.3) * 0.04 : 0))
+    const tips = Array.from({ length: n }, (_, i) => -0.9 + Math.sin(i * 1.9 + 0.6) * 0.035 + (i === 0 || i === n - 1 ? 0.14 : 0))
     const bob = hairShell({
       edges,
       tips,
-      prof: [[0.02, 1.12], [0.4, 1.06], [0.77, 0.85], [1.01, 0.52], [1.13, 0.14], [1.19, -0.25], [1.25, -0.58], [1.27, -0.85], [1.25, -1.06], [1.2, -1.2]],
-      notch: 0.17,
-      bulge: 0.035,
-      thick: 0.1,
-      seg: 4,
-      rows: LITE ? 8 : 10,
+      prof: [[0.02, 1.12], [0.4, 1.07], [0.78, 0.87], [1.03, 0.55], [1.16, 0.17], [1.21, -0.18], [1.2, -0.48], [1.13, -0.74], [1.0, -0.9], [0.86, -0.98]],
+      notch: 0.09,
+      bulge: 0.04,
+      thick: 0.09,
+      seg: 5,
+      rows: LITE ? 8 : 11,
       zk: 1.0,
-      pow: 1.7,
+      pow: 2.4,
       tuck: 0.17,
     })
     // bob berputar di pusat kepala (bandul): saat berayun tetap menutup ubun-ubun
@@ -855,7 +883,7 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
   // bangun hierarki sendi (geometri & material dipakai bersama antar-instance)
   const built = useMemo(() => {
     const mats: Record<Mat, THREE.Material> = {
-      skin: toonSoft(look.skin, rig.princess ? 0.24 : 0.08),
+      skin: toonSoft(look.skin, rig.princess ? 0.16 : 0.08), // Fase 2: kulit lebih terang & netral, glow diturunkan supaya wajah tidak berpendar (bloom)
       frill: clothDouble(look.top),
       bodice: clothDouble(look.bottom),
       lace: laceMaterial(),
@@ -894,7 +922,7 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
         J[j].add(mesh)
       }
       if (lines && mg.ink) {
-        const o = new THREE.Mesh(mg.ink, outline())
+        const o = new THREE.Mesh(mg.ink, dollInk())
         o.raycast = () => {}
         J[j].add(o)
       }
@@ -948,10 +976,13 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
   const seed = useMemo(() => Math.random() * 3, [])
   const f = useRef({ yaw: 0, pitch: 0, tilt: 0, idleYaw: 0, idleAt: 4, happy: 0, w: 0, sit: 0, blink: 0, next: 1 + Math.random() * 3, expr: 'neutral' as Expr, sway: 0, swayV: 0, swayZ: 0, swayZV: 0, lastYaw: NaN, turn: 0, accel: 0, idle: 'none' as Idle, idleT0: 0, idleUntil: 2 + Math.random() * 4, g: 0, gk: 'none' as string })
 
-  useFrame(({ clock, camera }, dtRaw) => {
+  useFrame(({ clock, camera, gl }, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05)
     const t = clock.elapsedTime
     const F = f.current
+    // tebal garis tepi per meter jarak = INK_PX piksel layar (sama untuk semua tokoh; murah, dihitung ulang tiap frame)
+    const pc = camera as THREE.PerspectiveCamera
+    if (pc.isPerspectiveCamera) INK_K.value = (INK_PX * 2 * Math.tan(THREE.MathUtils.degToRad(pc.fov) / 2)) / Math.max(1, gl.domElement.height)
     // warga jauh: garis tepi (hull, ±separuh segitiganya) < 1 px dan bayangannya di luar kotak bayangan
     if (!rig.hero && outer.current) {
       const d = outer.current.getWorldPosition(tmpV).distanceTo(camera.position)

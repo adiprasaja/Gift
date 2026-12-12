@@ -5,6 +5,7 @@ import { STICKERS } from '../stickers'
 import { Icon, type IconName } from '../ui/icons'
 import { useJournalTab, type JournalTab } from '../ui/journalTab'
 import { IkanPage, KoleksiPage, MisiPage, PesananPage } from './JournalPages'
+import { AlbumPage, HiasPage } from './Fase3Pages'
 
 const TABS: [JournalTab, string, IconName][] = [
   ['cerita', 'Cerita', 'journal'],
@@ -12,6 +13,8 @@ const TABS: [JournalTab, string, IconName][] = [
   ['ikan', 'Buku Ikan', 'fish'],
   ['pesanan', 'Pesanan', 'bag'],
   ['koleksi', 'Koleksi', 'star'],
+  ['hias', 'Hias', 'home'],
+  ['album', 'Album', 'camera'],
 ]
 export default function Journal({ now }: { now: string | null }) {
   const tab = useJournalTab((t) => t.tab)
@@ -27,7 +30,7 @@ export default function Journal({ now }: { now: string | null }) {
         ))}
       </div>
       <div className="jt-page" key={tab} role="tabpanel">
-        {tab === 'cerita' ? <Story now={now} /> : tab === 'misi' ? <MisiPage /> : tab === 'ikan' ? <IkanPage /> : tab === 'pesanan' ? <PesananPage /> : <KoleksiPage />}
+        {tab === 'cerita' ? <Story now={now} /> : tab === 'misi' ? <MisiPage /> : tab === 'ikan' ? <IkanPage /> : tab === 'pesanan' ? <PesananPage /> : tab === 'hias' ? <HiasPage /> : tab === 'album' ? <AlbumPage /> : <KoleksiPage />}
       </div>
     </>
   )

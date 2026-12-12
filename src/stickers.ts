@@ -64,6 +64,11 @@ export const EXTRAS: (Sticker & { kind: ExtraKind })[] = [
   { id: 'angler', kind: 'khusus', name: 'Kolektor Laut', hint: 'lengkapi Buku Ikan', glyph: '🐠', color: '#8fdcec' },
   { id: 'order5', kind: 'khusus', name: 'Langganan Desa', hint: 'selesaikan 5 pesanan', glyph: '🧺', color: '#f0c99a' },
   { id: 'order25', kind: 'khusus', name: 'Toko Andalan', hint: 'selesaikan 25 pesanan', glyph: '🏪', color: '#ffc2a8' },
+  { id: 'umpet', kind: 'khusus', name: 'Jago Petak Umpet', hint: 'temukan Choco & Cotton di 12 tempat sembunyi', glyph: '🙈', color: '#ffe2b8' },
+  { id: 'waktu', kind: 'khusus', name: 'Tiga Waktu', hint: 'lihat desa pagi, sore, dan malam setelah tamat', glyph: '🌇', color: '#ffd1b3' },
+  { id: 'antar5', kind: 'khusus', name: 'Pengantar Santai', hint: 'antar sendiri 5 pesanan', glyph: '📦', color: '#f6d6b0' },
+  { id: 'rumahku', kind: 'khusus', name: 'Rumah Kita', hint: 'hias 5 titik di rumah & taman', glyph: '🏡', color: '#ffd9e4' },
+  { id: 'album', kind: 'khusus', name: 'Album Kenangan', hint: 'penuhi 6 permintaan foto', glyph: '📷', color: '#d8e6ff' },
   { id: 'arc5', kind: 'khusus', name: 'Level 5', hint: 'capai level 5 di Tangkap Hati', glyph: '🚀', color: '#c9c2ff' },
 ]
 const left = (k: ExtraKind) => EXTRAS.filter((x) => x.kind === k && !useGame.getState().extras.includes(x.id))

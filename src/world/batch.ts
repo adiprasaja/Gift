@@ -297,3 +297,16 @@ export function skinRigid(root: THREE.Object3D, key: unknown, bound: THREE.Spher
   })
   return { meshes, sources, dispose: () => skeleton.dispose() }
 }
+
+/**
+ * Fase 3: rakit beberapa potongan (geometri + material toon polos + matriks) jadi SATU mesh warna-verteks,
+ * memakai material gabungan yang sama dengan bakeStatic. Dipakai barang hias & kotak antaran:
+ * satu draw call berapa pun banyak potongannya. Semua potongan harus memakai material dengan kunci sama
+ * (toon polos tanpa emisif) — warnanya pindah ke verteks.
+ */
+export function mergeTinted(parts: { geo: THREE.BufferGeometry; mat: THREE.Material; at: THREE.Matrix4 }[]) {
+  const list: Src[] = parts.map((p) => ({ mesh: new THREE.Mesh(p.geo, p.mat), at: p.at, bone: 0 }))
+  const geometry = mergeSources(list, false)
+  geometry.computeBoundingSphere()
+  return { geometry, material: mergedMaterial(parts[0].mat) }
+}

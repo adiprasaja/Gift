@@ -1,4 +1,5 @@
 import { EVIDENCE } from '../content'
+import { destOf } from '../delivery'
 import { allReels, allSolved, useGame } from '../store'
 import { spotOf, TOYS, toyFlag, type SpotId } from './layout'
 
@@ -40,6 +41,11 @@ export function objectiveTarget(g: G, px: number, pz: number): Target | null {
     return at('in-laptop')
   }
   if (g.phase !== 'world') return null
+  // C3: pemain sendiri yang memilih mengantar → penunjuk arah ke penerima sampai pesanan diserahkan
+  if (g.delivery) {
+    const [x, z] = destOf(g.delivery.who)
+    return { id: 'antar', x, z, name: `antar ke ${g.delivery.who}` }
+  }
   if (g.unlocked) return at('house')
   if (g.mochi === 'lost') {
     // barang kesukaan Cotton terdekat, lalu Cotton yang tertidur

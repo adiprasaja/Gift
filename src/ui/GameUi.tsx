@@ -40,7 +40,8 @@ export function useGlobalKeys() {
         const dlg = document.querySelector<HTMLButtonElement>('.dlg')
         if (dlg) return dlg.click()
         const near = useNear.getState().near
-        if (near && !g.overlay && (g.phase === 'world' || g.phase === 'interior')) interact(near as SpotId)
+        // mode foto (C4): prompt interaksi disembunyikan, jadi E juga tidak memicu interaksi
+        if (near && !g.overlay && !document.body.classList.contains('f3-photo') && (g.phase === 'world' || g.phase === 'interior')) interact(near as SpotId)
       }
     }
     window.addEventListener('keydown', kd)
@@ -307,6 +308,7 @@ const FOV = Math.PI * 0.75 // lebar pita kompas = 135°
 
 export function Compass({ high = false }: { high?: boolean }) {
   const strip = useRef<HTMLDivElement>(null)
+  const labelW = useRef(0)
   const ch = useCh((c) => !!c.id)
   const talk = useDialog((d) => d.lines.length > 0)
   useEffect(() => {
@@ -343,7 +345,14 @@ export function Compass({ high = false }: { high?: boolean }) {
       const label = goal.querySelector('span')!
       const nm = t.name ?? PLACE_NAME[t.id] ?? ''
       const text = d < 2 ? `${nm} · di sini` : `${nm} · ${Math.round(d)} m`
-      if (label.textContent !== text) label.textContent = text
+      if (label.textContent !== text) {
+        label.textContent = text
+        labelW.current = label.offsetWidth
+      }
+      // label tidak boleh keluar dari pita: di HP di kiri-kanannya ada tombol & panel kunci
+      const at = (Math.min(94, Math.max(6, p)) / 100) * w
+      const half = labelW.current / 2
+      label.style.marginLeft = `${half * 2 >= w ? w / 2 - at : Math.min(0, w - half - at) + Math.max(0, half - at)}px`
     }
     raf = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(raf)

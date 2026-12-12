@@ -5,7 +5,8 @@ import { useDialog } from '../dialog'
 import { useGame } from '../store'
 import { useFinale, useTheater } from '../theater'
 import { useCh } from './chState'
-import { nav } from './nav'
+import { spotMarked } from './actions'
+import { nav, type SpotId } from './nav'
 import { live, objectiveTarget } from './objective'
 
 // Penunjuk tujuan aktif: pilar cahaya lembut + panah memantul + jarak dalam meter.
@@ -107,6 +108,8 @@ export function Waypoint({ names }: { names: Partial<Record<string, string>> }) 
     if (pillar.current) pillar.current.visible = !room
     const top = room ? 2.1 : 3.4
     if (arrow.current) {
+      // satu penanda per titik: kalau titiknya sudah punya permata, panah tidak ikut ditumpuk di atasnya
+      arrow.current.visible = !room || !spotMarked(t.id as SpotId, g)
       arrow.current.position.y = top + Math.abs(Math.sin(time * 3)) * 0.35
       arrow.current.rotation.y = time * 1.4
       // ukuran tetap terbaca dari jauh

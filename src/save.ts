@@ -69,14 +69,20 @@ function checkGame(raw: Record<string, unknown>): Progress {
   }
   const p = out as Progress
   const ok =
-    [p.solved, p.reels, p.flags, p.stickers, p.extras].every((a) => !a || strings(a)) &&
+    [p.solved, p.reels, p.flags, p.stickers, p.extras, p.hideSeen].every((a) => !a || strings(a)) &&
+    (p.tod === undefined || [0, 1, 2].includes(p.tod)) &&
     (!p.hearts || p.hearts.every(Number.isFinite)) &&
     (!p.flower || FLOWERS.some((f) => f.id === p.flower)) &&
     (!p.cake || Array.isArray(p.cake.tops)) &&
     (!p.bouquet || strings(p.bouquet.stems)) &&
     Object.values(p.arcade ?? {}).every(isObj) &&
     Object.values(p.fishBook ?? {}).every((n) => Number.isFinite(n)) &&
-    (p.daily?.ids ?? []).every((id) => id in MISSIONS)
+    (p.daily?.ids ?? []).every((id) => id in MISSIONS) &&
+    // Fase 3: antar pesanan, hias rumah, catatan foto (fotonya sendiri tidak pernah ada di simpanan)
+    (!p.delivery || (typeof p.delivery.who === 'string' && ['kue', 'buket'].includes(p.delivery.kind) && Number.isFinite(p.delivery.stars))) &&
+    (!p.owned || strings(p.owned)) &&
+    Object.values(p.decor ?? {}).every((v) => typeof v === 'string') &&
+    (!p.photo || (strings(p.photo.done ?? []) && (p.photo.fav == null || typeof p.photo.fav === 'string')))
   if (!ok) throw new SaveError(BROKEN)
   try {
     if (p.orders?.roti) cakeText(p.orders.roti)

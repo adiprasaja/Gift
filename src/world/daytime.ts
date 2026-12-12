@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { HOOKS } from '../hooks'
 import { useGame } from '../store'
 import { STORY } from '../content'
 import { say, talking } from '../dialog'
@@ -9,9 +10,12 @@ import { cue, useTheater } from '../theater'
 // Waktu di desa berjalan mengikuti kemajuan cerita: siang → senja → awal malam (malam pemutaran).
 // v: 0 = siang, 1 = senja, 2 = malam. Di-lerp pelan supaya pergantiannya terasa.
 export const daytime = { v: -1, force: null as number | null } // force: tantangan bisa memaksa malam sebentar
+if (HOOKS) Object.assign(window, { __daytime: daytime })
 
 type G = ReturnType<typeof useGame.getState>
 export function targetOf(g: G) {
+  // Fase 2 (C1): setelah tamat, waktu dipilih di bangku jembatan selatan (bawaan malam, seperti dulu)
+  if (g.flags.includes('concluded')) return g.tod === 0 || g.tod === 1 ? g.tod : 2
   if (g.unlocked) return 2
   const p = (g.solved.length + g.reels.length + (g.flower ? 1 : 0)) / 8
   return p >= 0.85 ? 2 : p >= 0.45 ? 1 : 0

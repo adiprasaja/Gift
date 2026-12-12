@@ -1,5 +1,6 @@
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import { earn } from '../stickers'
+import { HOOKS } from '../hooks'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { STORY } from '../content'
@@ -22,6 +23,11 @@ import { HEARTS, MOCHI_HIDE, TOYS, toyFlag, type Scene } from './layout'
 import { findPath, nav, resolve, walkTo } from './nav'
 import { INK_NONE, toon, toonClean } from './toon'
 import { ToyModel } from './Toys'
+import { hideHold as hideAt } from './Cozy'
+import { BED, hasDecor, TOWER } from '../decor'
+
+// Fase 3: Choco di puncak menara kucing (0 = di lantai, 1 = di puncak). want diisi tiap frame oleh logika tidur.
+const perch = { k: 0, want: 0 }
 
 // Kucing dari bentuk dasar. Menghadap +z saat rotation.y = 0.
 export type Pose = 'sit' | 'sleep' | 'walk' | 'play' | 'roll' | 'eat' | 'stretch' | 'rub'
@@ -33,7 +39,11 @@ export const MOCHI: CatLook = { fur: '#e8eeff', dark: '#d3daee', belly: '#eff3ff
 // Choco & Cotton terbaca jelas di sampingnya (dulu setinggi lutut dan hilang di balik gaun)
 const CAT_SCALE = { choco: 1.12, cotton: 1.08 }
 
-function CatBody({ look, pose, speed, wear = null }: { look: CatLook; pose: Pose; speed: () => number; wear?: WearId | null }) {
+// Fase 2 (A1): kucing hidup menoleh & mendongak ke kepala pemain (dulu tatapannya lurus ke bawah)
+const GAZE_POSES: Pose[] = ['sit', 'walk', 'play']
+const gazeTmp = new THREE.Vector3()
+function CatBody({ look, pose, speed, wear = null, gaze = false }: { look: CatLook; pose: Pose; speed: () => number; wear?: WearId | null; gaze?: boolean }) {
+  const gz = useRef({ yaw: 0, pitch: 0 })
   const tail = useRef<(THREE.Group | null)[]>([])
   const head = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
@@ -92,6 +102,28 @@ function CatBody({ look, pose, speed, wear = null }: { look: CatLook; pose: Pose
                 ? 0.15
                 : Math.sin(t * 0.6 + 1) * 0.05
       if (pose === 'rub') head.current.rotation.z = Math.sin(t * 4.5) * 0.35
+      // tatapan: arah kepala pemain dalam ruang badan kucing, dibatasi supaya leher tidak terpelintir
+      let yaw = 0
+      let pitch = 0
+      if (gaze && body.current && GAZE_POSES.includes(pose)) {
+        const hp = m.headPos
+        body.current.worldToLocal(gazeTmp.set(nav.pos.x, nav.pos.y + 1.05, nav.pos.z))
+        const dx = gazeTmp.x - hp[0]
+        const dy = gazeTmp.y - hp[1]
+        const dz = gazeTmp.z - hp[2]
+        const flat = Math.hypot(dx, dz)
+        const raw = Math.atan2(dx, dz)
+        // pemain di belakang / jauh → kembali lurus pelan-pelan
+        const k = THREE.MathUtils.clamp((2.2 - Math.abs(raw)) / 0.6, 0, 1) * THREE.MathUtils.clamp((7 - flat) / 2, 0, 1)
+        yaw = THREE.MathUtils.clamp(raw, -0.85, 0.85) * k * (pose === 'walk' ? 0.5 : 1)
+        pitch = THREE.MathUtils.clamp(-Math.atan2(dy, Math.max(flat, 0.3)), -0.55, 0.1) * k * (pose === 'play' ? 0.4 : 1)
+      }
+      const e = 1 - Math.exp(-4 * dt)
+      gz.current.yaw += (yaw - gz.current.yaw) * e
+      gz.current.pitch += (pitch - gz.current.pitch) * e
+      head.current.rotation.order = 'YXZ'
+      head.current.rotation.y = gz.current.yaw
+      head.current.rotation.x += gz.current.pitch
     }
     if (eyes.current) eyes.current.scale.y = sleep ? 0.12 : (t + (look.fluffy ? 1.7 : 0)) % 4 < 0.12 ? 0.1 : 1
   })
@@ -745,6 +777,15 @@ export function Choco({ scene }: { scene: Scene }) {
       a.v = 0
       next = 'sit'
       faceTo(a, nav.pos.x, nav.pos.z, dt)
+    } else if (hideAt('choco')) {
+      // petak umpet (Fase 2 C2): duduk diam di tempat sembunyi sampai ditemukan
+      const [hx, hz] = hideAt('choco')!
+      a.x = hx
+      a.z = hz
+      a.v = 0
+      a.path = []
+      next = 'sit'
+      faceTo(a, nav.pos.x, nav.pos.z, dt)
     } else if (scene === 'room' && useFinale.getState().step !== 'off') {
       // finale: bangun, duduk di depan kaki kalian, ikut menatap kembang api
       const fs = useFinale.getState().step
@@ -759,11 +800,13 @@ export function Choco({ scene }: { scene: Scene }) {
     } else if (scene === 'room') {
       if (c.bubble === '♥' && c.bubbleUntil > now + 60000) c.bubble = null
       if (st.gave) {
-        // tidur di dekat sofa
-        rest = steer(a, scene, -1.75, 1.35, dt, 2.2)
+        // tidur di kasurnya dekat sofa; Fase 3: kalau ada menara kucing, naik & tidur di puncaknya
+        const tower = hasDecor('menara')
+        rest = tower ? steer(a, scene, TOWER.x + 0.8, TOWER.z + 0.15, dt, 2.2) : steer(a, scene, BED.x, BED.z, dt, 2.2)
         if (rest < 0.2) {
           next = 'sleep'
           if (!c.bubble) say1('z', 99999, c)
+          if (tower) perch.want = 1
         }
       } else {
         const [fx, fz] = behindPlayer(0.45, 0.95)
@@ -906,7 +949,11 @@ export function Choco({ scene }: { scene: Scene }) {
       c.pose = next
       setPose(next)
     }
-    g.position.set(a.x, hop(c.jumpUntil, now), a.z)
+    // menara kucing: melompat pelan ke puncak (k 0→1), turun lagi begitu ada yang lain
+    perch.k += ((perch.want && nav.scene === 'room' ? 1 : 0) - perch.k) * (1 - Math.exp(-3 * dt))
+    perch.want = 0
+    const pk = THREE.MathUtils.smoothstep(perch.k, 0, 1)
+    g.position.set(a.x + (TOWER.x - a.x) * pk, hop(c.jumpUntil, now) + TOWER.top * pk + Math.sin(pk * Math.PI) * 0.25, a.z + (TOWER.z - a.z) * pk)
     g.rotation.y = a.heading + (now < c.eatUntil ? Math.sin(now / 90) * 0.06 : 0)
     void rest
     void clock
@@ -918,7 +965,7 @@ export function Choco({ scene }: { scene: Scene }) {
       </mesh>
       <group ref={ref} onClick={(e) => tapCat(e, choco.a, 'choco')} scale={CAT_SCALE.choco}>
         <Blob size={0.66} />
-        <CatBody look={OYEN} pose={pose} speed={() => Math.min(choco.a.v / 2.6, 1)} wear={wear} />
+        <CatBody look={OYEN} pose={pose} speed={() => Math.min(choco.a.v / 2.6, 1)} wear={wear} gaze />
         <Bubble kind={() => choco.bubble} y={pose === 'sleep' ? 0.58 : 0.98} />
         {/* area ketuk yang lebih besar */}
         <mesh position={[0, 0.3, 0]} visible={false}>
@@ -1036,6 +1083,14 @@ export function Cotton({ scene }: { scene: Scene }) {
         // dielus: cuma menggeliat sedikit
         if (cq?.name === 'wiggle' && cq.t < 1.6) wiggle = Math.sin(cq.t * 14) * 0.12 * (1 - cq.t / 1.6)
       }
+    } else if (state === 'home' && hideAt('cotton')) {
+      const [hx, hz] = hideAt('cotton')!
+      a.x = hx
+      a.z = hz
+      a.v = 0
+      a.path = []
+      next = 'sit'
+      faceTo(a, nav.pos.x, nav.pos.z, dt)
     } else if (cq?.name === 'cling') {
       // "nempel terus sama kamu": menggosok-gosok kaki pemain
       if (c.bubble === 'z') c.bubble = null
@@ -1071,8 +1126,8 @@ export function Cotton({ scene }: { scene: Scene }) {
     } else if (scene === 'room' && st.gave) {
       // hati "selamanya" dari penutup finale dilepas dulu, baru tidur
       if (c.bubble === '♥' && c.bubbleUntil > now + 60000) c.bubble = null
-      // sesudah hadiah diberikan: tidur melingkar di samping kasur Choco
-      const rest = steer(a, scene, -2.45, 1.85, dt, 2.2)
+      // sesudah hadiah diberikan: tidur melingkar di samping kasur Choco (Fase 3: Choco di menara → Cotton di kasur)
+      const rest = hasDecor('menara') ? steer(a, scene, BED.x, BED.z, dt, 2.2) : steer(a, scene, -2.45, 1.85, dt, 2.2)
       if (rest < 0.2) {
         next = 'sleep'
         if (!c.bubble) say1('z', 99999, c)
@@ -1161,7 +1216,7 @@ export function Cotton({ scene }: { scene: Scene }) {
       }}
     >
       <Blob size={0.66} />
-      <CatBody look={MOCHI} pose={pose} speed={() => Math.min(cotton.a.v / 2.6, 1)} wear={wear} />
+      <CatBody look={MOCHI} pose={pose} speed={() => Math.min(cotton.a.v / 2.6, 1)} wear={wear} gaze />
       <Bubble kind={() => cotton.bubble} y={0.98} />
       <mesh ref={yarn} material={toon('#ff8fb1')} visible={false}>
         <icosahedronGeometry args={[0.08, 1]} />
@@ -1175,4 +1230,4 @@ export function Cotton({ scene }: { scene: Scene }) {
 }
 
 // Hanya di mode dev: dipakai bot tes untuk membaca posisi kucing.
-if (import.meta.env.DEV) Object.assign(window, { __cats: { choco, cotton } })
+if (HOOKS) Object.assign(window, { __cats: { choco, cotton } })

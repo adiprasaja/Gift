@@ -1,5 +1,5 @@
 import { useFrame } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { nav } from './nav'
 import { daytime, mix3 } from './daytime'
@@ -100,10 +100,11 @@ function SkyDome() {
     const v = daytime.v
     const u = mat.uniforms
     // cel: siang biru cerah jenuh di atas → biru muda bersih di cakrawala (bukan krem pucat)
-    u.uTop.value.copy(mix3('#4aa6ec', '#8f86c9', '#141a45', v))
-    u.uMid.value.copy(mix3('#8fd0f4', '#ff9aa9', '#2b3266', v))
-    u.uHorizon.value.copy(mix3('#c9ebfb', '#ffb38a', '#40447e', v))
-    u.uBelow.value.copy(mix3('#d6ecfb', '#f3b096', '#28305e', v))
+    // Fase 2 (A6): langit siang sedikit lebih biru & jenuh (cakrawala tidak lagi nyaris putih)
+    u.uTop.value.copy(mix3('#3797ea', '#8f86c9', '#141a45', v))
+    u.uMid.value.copy(mix3('#7cc5f2', '#ff9aa9', '#2b3266', v))
+    u.uHorizon.value.copy(mix3('#b4e0f9', '#ffb38a', '#40447e', v))
+    u.uBelow.value.copy(mix3('#c6e5f9', '#f3b096', '#28305e', v))
     u.uSunCol.value.copy(mix3('#fff0c8', '#ff9a5c', '#9fb4ff', v))
     // matahari turun ke cakrawala saat senja, bulan tinggi saat malam
     SUN_DIR.set(0.55, v <= 1 ? 0.42 - v * 0.34 : 0.08 + (v - 1) * 0.5, 0.6 - Math.max(0, v - 1) * 1.4).normalize()
@@ -160,6 +161,16 @@ export function waterCanvas() {
   return c
 }
 
+// [cx, cz, a, b, n] pulau utama, taman, pantai selatan, dan 3 pulau jauh terbesar (salinan angka IslandSpec)
+const SEA_ISLANDS: [number, number, number, number, number][] = [
+  [-8.8, -8.8, 22.5, 22.5, 12],
+  [26.5, 0, 9.4, 9.9, 9],
+  [0, 31, 12, 7.6, 6],
+  [-4, -47, 13, 6.5, 6],
+  [-47, -6, 7.5, 11, 4],
+  [41, 24, 6.5, 6, 3],
+]
+const seaT = { value: 0 }
 export function Sea() {
   const mat = useMemo(() => {
     const t = new THREE.CanvasTexture(waterCanvas())
@@ -167,10 +178,43 @@ export function Sea() {
     t.wrapS = t.wrapT = THREE.RepeatWrapping
     t.repeat.set(70, 70)
     t.anisotropy = 4
-    return new THREE.MeshBasicMaterial({ map: t })
+    const m = new THREE.MeshBasicMaterial({ map: t })
+    // Fase 2 (A6): gradasi kedalaman tanpa tekstur tambahan — dekat pantai turkis terang, menjauh biru tua.
+    // Jarak dihitung ke "superelips" tiap pulau (bentuk sama dengan Island), 6 pulau, di fragment shader.
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uSeaT = seaT
+      sh.uniforms.uIsl = { value: SEA_ISLANDS.map(([x, z, a, b]) => new THREE.Vector4(x, z, a, b)) }
+      sh.uniforms.uIslN = { value: SEA_ISLANDS.map((s) => s[4]) }
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vSeaXZ;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\n\tvSeaXZ = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;')
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>\nvarying vec2 vSeaXZ;\nuniform vec4 uIsl[${SEA_ISLANDS.length}];\nuniform float uIslN[${SEA_ISLANDS.length}];\nuniform float uSeaT;`)
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+	float sd = 9.0;
+	for ( int i = 0; i < ${SEA_ISLANDS.length}; i ++ ) {
+		vec2 q = abs( vSeaXZ - uIsl[ i ].xy ) / uIsl[ i ].zw;
+		float n = uIslN[ i ];
+		sd = min( sd, pow( pow( q.x + 1e-4, n ) + pow( q.y + 1e-4, n ), 1.0 / n ) );
+	}
+	float shallow = 1.0 - smoothstep( 1.02, 1.38, sd );
+	// tiga pita kedalaman (cel): turkis dangkal → biru laut → biru tua di lepas pantai
+	float mid = smoothstep( 1.3, 1.9, sd );
+	float deep = smoothstep( 1.9, 3.2, sd );
+	vec3 depthK = mix( vec3( 1.0 ), vec3( 0.78, 0.87, 1.0 ), mid );
+	depthK = mix( depthK, vec3( 0.52, 0.66, 0.94 ), deep );
+	diffuseColor.rgb *= mix( depthK, vec3( 1.25, 1.2, 1.04 ), shallow );
+	// buih garis pantai digambar oleh mesh buih di Terrain.tsx (tepat di garis air); sd≈1 di sini tertutup pasir`,
+        )
+    }
+    m.customProgramCacheKey = () => 'sea4'
+    return m
   }, [])
   useFrame(({ clock }) => {
     mat.color.copy(mix3('#ffffff', '#ffd2bd', '#5868a8', daytime.v))
+    seaT.value = clock.elapsedTime
     const m = mat.map!
     m.offset.x = (clock.elapsedTime * 0.012) % 1
     m.offset.y = Math.sin(clock.elapsedTime * 0.3) * 0.02
@@ -209,11 +253,14 @@ function cloudCanvas(seed: number) {
     x.arc(px, py, rad, 0, Math.PI * 2)
     x.fill()
   }
-  x.fillStyle = '#c3dcf5'
+  // Fase 2 (A6): dua tingkat bayangan — dasar biru keabuan, pita tengah biru muda, puncak putih
+  x.fillStyle = '#a7c3e6'
   for (const [px, py, rad] of puffs) disc(px, py, rad)
   x.globalCompositeOperation = 'source-atop'
+  x.fillStyle = '#d2e4f6'
+  for (const [px, py, rad] of puffs) disc(px - rad * 0.06, py - rad * 0.16, rad * 0.99)
   x.fillStyle = '#ffffff'
-  for (const [px, py, rad] of puffs) disc(px - rad * 0.1, py - rad * 0.3, rad * 0.98)
+  for (const [px, py, rad] of puffs) disc(px - rad * 0.12, py - rad * 0.36, rad * 0.97)
   // dasar awan rata & lembut
   x.globalCompositeOperation = 'destination-out'
   const f = x.createLinearGradient(0, 196, 0, 236)
@@ -267,62 +314,63 @@ export function Clouds() {
   )
 }
 
-// Kupu-kupu kecil yang terbang berputar-putar di atas taman.
-function Butterfly({ home, color, seed }: { home: [number, number]; color: string; seed: number }) {
-  const ref = useRef<THREE.Group>(null)
-  const l = useRef<THREE.Mesh>(null)
-  const r = useRef<THREE.Mesh>(null)
-  const mat = useMemo(() => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }), [color])
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime + seed * 10
-    const g = ref.current
-    if (!g) return
-    const x = home[0] + Math.sin(t * 0.45) * 1.6 + Math.sin(t * 1.3) * 0.3
-    const z = home[1] + Math.cos(t * 0.33) * 1.3
-    const y = 0.9 + Math.sin(t * 2.1) * 0.25
-    const dx = x - g.position.x
-    const dz = z - g.position.z
-    g.position.set(x, y, z)
-    if (Math.abs(dx) + Math.abs(dz) > 1e-4) g.rotation.y = Math.atan2(dx, dz)
-    const flap = Math.sin(t * 18) * 0.9
-    if (l.current) l.current.rotation.z = 0.2 + flap
-    if (r.current) r.current.rotation.z = -0.2 - flap
-  })
-  return (
-    <group ref={ref}>
-      <mesh ref={l} material={mat} geometry={wing(1)} />
-      <mesh ref={r} material={mat} geometry={wing(-1)} />
-      <mesh material={toon('#3b2a2a')}>
-        <boxGeometry args={[0.02, 0.02, 0.12]} />
-      </mesh>
-    </group>
-  )
-}
-
-// sayap rebah di bidang XZ, mengepak dengan rotasi di sumbu Z
-const wings = new Map<number, THREE.ShapeGeometry>()
-function wing(side: number) {
-  let g = wings.get(side)
-  if (!g) {
+// Kupu-kupu kecil yang terbang berputar-putar di atas taman: semua sayap satu InstancedMesh, semua badan satu lagi.
+const BUTTERFLIES: { home: [number, number]; color: string; seed: number }[] = [
+  { home: [-3.5, 3], color: '#ff9ec4', seed: 1 },
+  { home: [4, -1.5], color: '#ffd166', seed: 2 },
+  { home: [-5, -6.5], color: '#c3a6ff', seed: 3 },
+  { home: [6.5, 5.5], color: '#ffffff', seed: 4 },
+  { home: [-8.5, 7], color: '#9fe3ff', seed: 5 },
+]
+// sayap rebah di bidang XZ, mengepak dengan rotasi di sumbu Z; sayap kiri = cermin (skala x -1)
+const wingGeometry = (() => {
+  let g: THREE.BufferGeometry | null = null
+  return () => {
+    if (g) return g
     const s = new THREE.Shape()
     s.moveTo(0, 0)
-    s.quadraticCurveTo(0.16 * side, 0.14, 0.14 * side, -0.02)
-    s.quadraticCurveTo(0.12 * side, -0.12, 0, 0)
-    g = new THREE.ShapeGeometry(s)
-    g.rotateX(-Math.PI / 2)
-    wings.set(side, g)
+    s.quadraticCurveTo(0.16, 0.14, 0.14, -0.02)
+    s.quadraticCurveTo(0.12, -0.12, 0, 0)
+    return (g = new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2))
   }
-  return g
-}
-
+})()
+const bodyM = new THREE.Matrix4()
+const wingM = new THREE.Matrix4()
+const mirrorX = new THREE.Vector3()
 export function Butterflies() {
+  const wings = useRef<THREE.InstancedMesh>(null)
+  const bodies = useRef<THREE.InstancedMesh>(null)
+  const prev = useRef(BUTTERFLIES.map(() => ({ x: 0, z: 0, ry: 0 })))
+  const wingMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }), [])
+  const bodyGeo = useMemo(() => new THREE.BoxGeometry(0.02, 0.02, 0.12), [])
+  useLayoutEffect(() => {
+    const c = new THREE.Color()
+    BUTTERFLIES.forEach((b, i) => [0, 1].forEach((k) => wings.current!.setColorAt(i * 2 + k, c.set(b.color))))
+  }, [])
+  useFrame(({ clock }) => {
+    const W = wings.current
+    const B = bodies.current
+    if (!W || !B) return
+    BUTTERFLIES.forEach(({ home, seed }, i) => {
+      const t = clock.elapsedTime + seed * 10
+      const p = prev.current[i]
+      const x = home[0] + Math.sin(t * 0.45) * 1.6 + Math.sin(t * 1.3) * 0.3
+      const z = home[1] + Math.cos(t * 0.33) * 1.3
+      if (Math.abs(x - p.x) + Math.abs(z - p.z) > 1e-4) p.ry = Math.atan2(x - p.x, z - p.z)
+      p.x = x
+      p.z = z
+      bodyM.makeRotationY(p.ry).setPosition(x, 0.9 + Math.sin(t * 2.1) * 0.25, z)
+      B.setMatrixAt(i, bodyM)
+      const flap = 0.2 + Math.sin(t * 18) * 0.9
+      for (const side of [1, -1]) W.setMatrixAt(i * 2 + (side > 0 ? 0 : 1), wingM.makeRotationZ(flap * side).scale(mirrorX.set(side, 1, 1)).premultiply(bodyM))
+    })
+    W.instanceMatrix.needsUpdate = true
+    B.instanceMatrix.needsUpdate = true
+  })
   return (
     <group>
-      <Butterfly home={[-3.5, 3]} color="#ff9ec4" seed={1} />
-      <Butterfly home={[4, -1.5]} color="#ffd166" seed={2} />
-      <Butterfly home={[-5, -6.5]} color="#c3a6ff" seed={3} />
-      <Butterfly home={[6.5, 5.5]} color="#ffffff" seed={4} />
-      <Butterfly home={[-8.5, 7]} color="#9fe3ff" seed={5} />
+      <instancedMesh ref={wings} args={[wingGeometry(), wingMat, BUTTERFLIES.length * 2]} frustumCulled={false} />
+      <instancedMesh ref={bodies} args={[bodyGeo, toon('#3b2a2a'), BUTTERFLIES.length]} frustumCulled={false} />
     </group>
   )
 }

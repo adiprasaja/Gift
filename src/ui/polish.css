@@ -921,8 +921,16 @@
   .app .title-logo h1 {
     font-size: clamp(48px, 11vw, 96px);
   }
+  /* layar pendek: menu (sampai 4 tombol) dua kolom, bukan satu kolom yang terpotong di bawah layar */
   .app .title-menu {
-    margin-bottom: 10px;
+    flex-flow: row wrap;
+    justify-content: center;
+    gap: 8px 10px;
+    width: min(94vw, 410px);
+    margin-bottom: 6px;
+  }
+  .app .title-credit {
+    margin: 0;
   }
 }
 

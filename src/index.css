@@ -2625,6 +2625,8 @@ button:focus-visible {
   background: #fff8ec;
   animation: scene-fade 0.7s ease-out 0.15s both;
 }
+/* shader adegan masih disiapkan: tirai menunggu, baru memudar saat gambar pertama siap */
+.scene-fade.hold { animation: none; }
 @keyframes scene-fade {
   from { opacity: 1; }
   to { opacity: 0; visibility: hidden; }
@@ -6513,4 +6515,82 @@ html.shake body {
   .gift-hint {
     animation: none !important;
   }
+}
+
+/* Fase 2: mekanik santai (bangku waktu, petak umpet, motor bebas) */
+.cm-acts {
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+.cozy-pick .cm-acts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cozy-pick .cm-acts button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 4px;
+  font-size: 14px;
+}
+.cozy-pick .cm-acts button small {
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+.cozy-pick .cm-acts button.on {
+  background: #ffe8ef;
+  border-color: var(--px-pink-deep);
+}
+.cozy-hide .ch-hint {
+  padding-right: 0;
+}
+.cozy-hide .ch-count em {
+  font-style: normal;
+  margin-left: 6px;
+  color: #b9aca0;
+}
+.cozy-hide .ch-count em.got {
+  color: var(--px-pink-deep);
+}
+.cozy-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+.cozy-row .ch-stop {
+  position: static;
+  min-height: 30px;
+  padding: 4px 12px;
+}
+.cozy-row .ch-stop:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.cozy-eyes {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: rgba(30, 20, 28, 0.55);
+  font: 700 clamp(48px, 9vw, 96px) var(--px-font);
+  color: #fff8ec;
+  text-shadow: 0 3px 0 rgba(62, 39, 35, 0.5);
+}
+.cozy-park {
+  position: fixed;
+  z-index: 8;
+  left: 50%;
+  translate: -50% 0;
+  bottom: calc(18px + var(--safe-bottom, 0px));
+  min-height: 44px;
+  padding: 8px 18px;
+  font: 700 15px var(--px-font);
+  color: var(--px-ink);
+  background: var(--px-cream);
+  border: 2px solid var(--px-ink);
+  border-radius: 999px;
+  box-shadow: var(--px-shadow);
 }

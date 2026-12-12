@@ -484,19 +484,7 @@ function Room() {
         <Frame src={ALBUM[1]?.src ?? '/img/prambanan.webp'} position={[0.55, 2.35, -4.66]} w={0.7} />
         <Frame src={ALBUM[3]?.src ?? '/img/ride.webp'} position={[-0.9, 2.15, -4.66]} w={0.8} />
       </group>
-      {/* karpet merah di depan layar */}
-      <KitMesh
-        shadow={false}
-        extra={{ rugA: toonClean('#b8364a'), rugB: toonClean('#e9c46a'), rugC: toonClean('#c8445a'), rugD: toonClean('#fff1d6') }}
-        build={(k) => {
-          k.box('rugA', 3.6, 0.025, 3.2, { y: 0.0, z: -0.1, base: true, r: 0.012 })
-          k.box('rugB', 3.3, 0.025, 2.9, { y: 0.008, z: -0.1, base: true, r: 0.012 })
-          k.box('rugC', 3.18, 0.025, 2.78, { y: 0.014, z: -0.1, base: true, r: 0.012 })
-          // motif berlian di tengah + rumbai di ujung
-          for (let i = 0; i < 5; i++) k.box('rugD', 0.22, 0.025, 0.22, { x: -1.0 + i * 0.5, y: 0.02, z: -0.1, ry: Math.PI / 4, base: true })
-          for (const sz of [-1, 1]) for (let i = 0; i < 18; i++) k.box('rugD', 0.04, 0.012, 0.14, { x: -1.7 + i * 0.2, y: 0.0, z: -0.1 + sz * 1.66, base: true })
-        }}
-      />
+      {/* karpet di depan layar: pindah ke world/Decor.tsx (titik hias "karpet", bawaan merah bioskop) */}
     </group>
   )
 }
@@ -851,7 +839,8 @@ function Furniture() {
       </group>
       {/* meja kue */}
       <group position={[2.5, 0, 0.2]}>
-        <mesh material={toon('#ffffff')} position={[0, 0.7, 0]} castShadow>
+        {/* taplak krem (bukan putih murni): di bawah lampu kue tidak melewati ambang bloom */}
+        <mesh material={toon('#ecdcc6')} position={[0, 0.7, 0]} castShadow>
           <cylinderGeometry args={[0.6, 0.6, 0.06, 32]} />
         </mesh>
         <mesh material={woodDark} position={[0, 0.35, 0]}>
@@ -1149,27 +1138,8 @@ function Decor() {
           </mesh>
         </mesh>
       </group>
-      {/* kasur Choco di samping sofa */}
-      <group position={[-1.75, 0, 1.35]}>
-        <mesh material={toon('#ffb3c7')} position={[0, 0.07, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.36, 0.11, 10, 24]} />
-        </mesh>
-        <mesh material={toon('#fff1f5')} position={[0, 0.04, 0]}>
-          <cylinderGeometry args={[0.34, 0.34, 0.06, 24]} />
-        </mesh>
-        <mesh material={toon('#ff5b7f')} position={[0.48, 0.07, 0.2]}>
-          <sphereGeometry args={[0.07, 10, 8]} />
-        </mesh>
-      </group>
-      {/* bantal duduk & karpet bulu */}
-      {[
-        [-1.55, -0.45, '#ffd166'],
-        [1.55, -0.4, '#bfe6ff'],
-      ].map(([x, z, c]) => (
-        <mesh key={String(x)} material={toon(c as string)} position={[x as number, 0.1, z as number]} scale={[1, 0.45, 1]}>
-          <sphereGeometry args={[0.3, 14, 10]} />
-        </mesh>
-      ))}
+      {/* kasur Choco & bantal duduk: pindah ke world/Decor.tsx (titik hias "kasur" & "bantal") */}
+      {/* karpet bulu */}
       <mesh material={toon('#fff8ec')} position={[2.5, 0.008, 0.2]}>
         <cylinderGeometry args={[1.0, 1.0, 0.02, 28]} />
       </mesh>
@@ -1240,7 +1210,7 @@ function Cake() {
         ))}
       </group>
       {/* selalu ada (intensitas 0 setelah ditiup) supaya shader tidak dikompilasi ulang */}
-      <pointLight position={[0, 0.9, 0]} color="#ffb24a" intensity={wished ? 0 : 1.2} distance={2.5} />
+      <pointLight position={[0, 0.9, 0]} color="#ffb24a" intensity={wished ? 0 : 0.5} distance={2.2} />
     </group>
   )
 }

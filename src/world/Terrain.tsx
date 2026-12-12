@@ -217,8 +217,11 @@ void main() {
   float v = vBand.x;
   float s = vBand.y;
   // garis bibir pantai: bergerak maju-mundur sedikit, dipecah noise
-  float swash = 0.14 + 0.05 * sin(uTime * 1.3 + s * 0.35);
-  float lip = smoothstep(swash + 0.07, swash - 0.02, v) * (0.6 + 0.4 * n1(s * 1.7 + uTime * 0.6));
+  // Fase 2 (A6): v = 0.14 tepat di garis air, jadi bibir lama hanya ~0.1 m di atas air (sub-piksel dari
+  // kamera iPad). Bibir dilebarkan ke ~0.5 m + pita basah tipis supaya garis pantai terbaca dari jauh.
+  float swash = 0.4 + 0.05 * sin(uTime * 1.3 + s * 0.35);
+  float lip = (1.0 - smoothstep(swash - 0.04, swash + 0.02, v)) * (0.7 + 0.3 * n1(s * 1.7 + uTime * 0.6));
+  lip = max(lip, (1.0 - smoothstep(0.4, 0.62, v)) * 0.4);
   // dua riak yang menjauh dari pantai dan memudar
   float a = 0.0;
   for (int k = 0; k < 2; k++) {

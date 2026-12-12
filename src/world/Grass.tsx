@@ -4,7 +4,9 @@ import * as THREE from 'three'
 import { BEDS, keepClear, LAYOUT, nav, onPath } from './nav'
 import { islandRadius, rng, type IslandSpec } from './Terrain'
 import { daytime, mix3 } from './daytime'
+import { grassQuality } from './grassQuality'
 import { LITE, TOUCH } from './quality'
+import { shadowSize } from './tier'
 import { INK_NONE } from './toon'
 
 // Padang rumput ala film animasi: ribuan helai yang bergoyang tertiup angin,
@@ -21,9 +23,8 @@ const U = {
   uLight: { value: new THREE.Color('#ffffff') },
   uFar: { value: 34 },
   uInkMask: INK_NONE,
+  uShadowSize: { value: new THREE.Vector2().setScalar(shadowSize(false)) },
 }
-// kualitas turun saat HP berat (dipakai PerformanceMonitor)
-export const grassQuality = { far: LITE ? 20 : TOUCH ? 28 : 34 }
 
 const VS = /* glsl */ `
 attribute float aH;
@@ -34,9 +35,15 @@ uniform float uFar;
 varying float vH;
 varying float vGust;
 varying vec3 vW;
+varying float vLit;
 #include <common>
+#include <packing>
 #include <fog_pars_vertex>
-#include <shadowmap_pars_vertex>
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
+  uniform sampler2D directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+  uniform vec2 uShadowSize;
+#endif
 void main() {
   mat4 m = modelMatrix * instanceMatrix;
   vec3 base = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -63,9 +70,23 @@ void main() {
   vec4 mvPosition = viewMatrix * w;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
-  // bayangan dibaca sekali di pangkal rumpun: helai di tempat teduh ikut teduh (dulu tetap menyala)
+  // bayangan dibaca sekali per verteks di pangkal rumpun (bukan 17 sampel per piksel): semua helai satu
+  // rumpun memakai titik yang sama, jadi hasilnya sama dan helai di tempat teduh ikut teduh
+  vLit = 1.0;
   #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-    vDirectionalShadowCoord[ 0 ] = directionalShadowMatrix[ 0 ] * vec4(base + vec3(0.0, 0.12, 0.0), 1.0);
+    vec4 sc = directionalShadowMatrix[ 0 ] * vec4(base + vec3(0.0, 0.12, 0.0), 1.0);
+    if (all(greaterThan(sc.xyz, vec3(0.0))) && all(lessThan(sc.xyz, vec3(1.0)))) {
+      // 2x2 berbobot: teduh bergeser halus saat bayangan lewat, tidak meloncat
+      vec2 st = sc.xy * uShadowSize - 0.5;
+      vec2 f = fract(st);
+      vec2 o = (floor(st) + 0.5) / uShadowSize;
+      vec2 e = 1.0 / uShadowSize;
+      float z = sc.z - 0.0005;
+      vec4 s4 = step(vec4(z), vec4(
+        unpackRGBAToDepth(texture2D(directionalShadowMap[ 0 ], o)), unpackRGBAToDepth(texture2D(directionalShadowMap[ 0 ], o + vec2(e.x, 0.0))),
+        unpackRGBAToDepth(texture2D(directionalShadowMap[ 0 ], o + vec2(0.0, e.y))), unpackRGBAToDepth(texture2D(directionalShadowMap[ 0 ], o + e))));
+      vLit = mix(mix(s4.x, s4.y, f.x), mix(s4.z, s4.w, f.x), f.y);
+    }
   #endif
 }`
 const FS = /* glsl */ `
@@ -76,11 +97,9 @@ uniform float uInkMask;
 varying float vH;
 varying float vGust;
 varying vec3 vW;
+varying float vLit;
 #include <common>
-#include <packing>
 #include <fog_pars_fragment>
-#include <lights_pars_begin>
-#include <shadowmap_pars_fragment>
 float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float gNoise(vec2 p) {
   vec2 i = floor(p);
@@ -97,11 +116,7 @@ void main() {
   col *= 0.94 + smoothstep(0.45, 0.55, n) * 0.1;
   col = mix(col, col * vec3(1.1, 1.08, 0.88), smoothstep(0.62, 0.68, gNoise(vW.xz * 0.05 + 7.0)) * 0.5);
   col += vec3(0.05, 0.06, 0.02) * vGust * vH * vH;
-  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-    DirectionalLightShadow ds = directionalLightShadows[ 0 ];
-    float lit = getShadow( directionalShadowMap[ 0 ], ds.shadowMapSize, 1.0, ds.shadowBias, ds.shadowRadius, vDirectionalShadowCoord[ 0 ] );
-    col *= mix(vec3(0.42, 0.5, 0.62), vec3(1.0), lit);
-  #endif
+  col *= mix(vec3(0.51, 0.59, 0.72), vec3(1.0), vLit);
   col *= uLight;
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
@@ -227,13 +242,24 @@ export function Meadow({ areas }: { areas: GrassArea[] }) {
       list.forEach((mm, i) => mesh.setMatrixAt(i, mm))
       mesh.computeBoundingSphere()
       mesh.name = 'grass-' + key
-      return mesh
+      const [cx, cz] = key.split(',').map((v) => (+v + 0.5) * CHUNK)
+      return { mesh, cx, cz }
     })
   }, [areas])
+  // petak yang seluruhnya di luar jarak pudar tidak dikirim ke GPU. Jaraknya persis uFar milik shader (helai di
+  // sana sudah menyusut habis), jadi tidak ada petak yang muncul mendadak.
+  useFrame(({ camera }) => {
+    const { x, z } = camera.position
+    for (const c of chunks) {
+      const dx = Math.max(0, Math.abs(x - c.cx) - CHUNK / 2)
+      const dz = Math.max(0, Math.abs(z - c.cz) - CHUNK / 2)
+      c.mesh.visible = dx * dx + dz * dz < grassQuality.far * grassQuality.far
+    }
+  })
   return (
     <group>
       {chunks.map((c) => (
-        <primitive key={c.name} object={c} />
+        <primitive key={c.mesh.name} object={c.mesh} />
       ))}
     </group>
   )

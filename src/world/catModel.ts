@@ -227,6 +227,12 @@ export function catModel(look: CatLook, stance: Stance): CatModel {
   const W = new Bag() // kumis: mesh sendiri tanpa menulis depth, supaya pass garis tidak menebalkannya
   const headM = M([0, 0, 0], [0, 0, 0], [0.188, 0.16, 0.165])
   H.add(ball(1, 26), fur, headM, true)
+  // Fase 2 (A1): leher/tengkuk ikut kepala (tanpa garis tepi sendiri) dan turun sampai masuk ke kerah bulu,
+  // jadi kepala tidak lagi tampak menempel lepas saat menoleh/menunduk
+  if (!sleep) {
+    H.add(ball(1, 16), fur, M([0, -0.115, -0.035], [0.25, 0, 0], [0.118, 0.11, 0.112]))
+    H.add(ball(1, 12), belly, M([0, -0.125, 0.025], [0, 0, 0], [0.085, 0.08, 0.08]))
+  }
   for (const sx of [-1, 1]) {
     // pipi berjumbai
     H.add(ball(1, 12), look.fluffy ? belly : fur, M([0.115 * sx, -0.055, 0.045], [0, 0, 0], [0.072, 0.06, 0.075]), true)

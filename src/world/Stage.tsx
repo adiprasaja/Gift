@@ -1,6 +1,7 @@
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { HOOKS } from '../hooks'
 import { LOOKS } from '../content'
 import { useGame, type Phase } from '../store'
 import { talking, useDialog } from '../dialog'
@@ -26,8 +27,15 @@ import { PAINT, toon } from './toon'
 import Village from './Village'
 import Beach from './Beach'
 import { Post } from './Post'
-import { fallbackToLite, LITE, TABLET, TOUCH } from './quality'
+import { useReady } from './ready'
+import { maybeHidden } from './occlusion'
+import { fallbackToLite, LITE, TOUCH } from './quality'
+import { shadowSize, tier, useTier } from './tier'
 import { Challenges } from './Challenges'
+import { Cozy } from './Cozy'
+import { DeliveryBox } from './Delivery'
+import { FavFrame, HomeDecor } from './Decor'
+import { PhotoMode } from './Photo'
 import Secrets from './Secrets'
 import Life from './Life'
 import { useCh } from './chState'
@@ -86,6 +94,7 @@ function surface(): 'wood' | 'grass' | 'sand' {
   return 'grass'
 }
 
+const moveDir = new THREE.Vector2()
 function Mover() {
   const lastNear = useRef<string | null>(null)
   const stepAcc = useRef(0)
@@ -94,7 +103,7 @@ function Mover() {
     const dt = Math.min(dtRaw, 0.05)
     const g = useGame.getState()
     const walk = canWalk(g.phase, g.overlay)
-    const dir = new THREE.Vector2()
+    const dir = moveDir.set(0, 0)
     // sedang nonton: pemain duduk di kursi kiri sofa, menghadap layar
     if (nav.scene === 'room' && useTheater.getState().stage !== 'idle') {
       nav.pos.set(SEATS[0][0], 0, SEATS[0][1])
@@ -351,6 +360,22 @@ function addXray(root: THREE.Object3D) {
 }
 
 let xrayTick = 0
+// siluet hanya digambar saat pemain mungkin terhalang (B4): muncul cepat, hilang setelah jeda supaya tidak
+// berkedip saat melewati pagar/tiang. Di dalam rumah selalu mati (kamera tidak pernah terhalang).
+const XRAY_ALPHA = 0.6
+const xray = { hold: 0, a: 0 }
+function tickXray(cam: THREE.Vector3, dt: number) {
+  if (nav.scene === 'room') xray.hold = xray.a = 0
+  else {
+    xray.hold -= dt
+    if (xrayTick % 5 === 0 && maybeHidden(nav.pos.x, nav.pos.z, cam.x, cam.z)) xray.hold = 0.6
+    const goal = xray.hold > 0 ? XRAY_ALPHA : 0
+    xray.a += (goal - xray.a) * (1 - Math.exp(-(goal ? 14 : 6) * dt))
+    if (!goal && xray.a < 0.02) xray.a = 0
+  }
+  XRAY.opacity = xray.a
+  XRAY.visible = xray.a > 0
+}
 // pemain menatap lawan bicara saat dialog (sebelum/ sesudahnya melihat sekeliling sendiri)
 const herAttend = (): [number, number] | null => {
   const line = useDialog.getState().lines[useDialog.getState().i]
@@ -359,10 +384,10 @@ const herAttend = (): [number, number] | null => {
 function Player() {
   const ref = useRef<THREE.Group>(null)
   const landed = useRef({ puff: nav.puff, at: 0 })
-  useFrame(() => {
+  useFrame(({ camera }, dt) => {
     if (!ref.current) return
     if ((xrayTick = (xrayTick + 1) % 30) === 0) addXray(ref.current) // tiap 30 frame: tangkap mesh baru (mis. buket)
-    XRAY.visible = !seated()
+    tickXray(camera.position, Math.min(dt, 0.05))
     ref.current.position.copy(nav.pos)
     ref.current.position.y = seated() ? SEAT_Y : nav.ride ? 0.34 : jumpY()
     // squash & stretch: memanjang saat melompat, gepeng sebentar saat mendarat
@@ -442,6 +467,12 @@ function armFree(px: number, pz: number, dx: number, dz: number) {
   return 1
 }
 
+// dipakai ulang tiap frame (tanpa sampah memori per frame)
+const camWant = new THREE.Vector2()
+const camVel = new THREE.Vector2()
+const camTarget = new THREE.Vector3()
+const camOff = new THREE.Vector3()
+const camGoal = new THREE.Vector3()
 function CameraRig({ scene }: { scene: Scene }) {
   const { camera, size } = useThree()
   const phase = useGame((s) => s.phase)
@@ -452,7 +483,7 @@ function CameraRig({ scene }: { scene: Scene }) {
   // kamera sinematik: kecepatan pemain yang dihaluskan (ayunan samping), lama diam (push-in),
   // dan faktor "di jembatan" (shot profil panjang)
   const cine = useRef({ vel: new THREE.Vector2(), last: new THREE.Vector2(nav.pos.x, nav.pos.z), idle: 0, rest: 0, region: '', yaw: nav.heading + Math.PI, arm: 1, walk: 0 })
-  if (import.meta.env.DEV) Object.assign(window, { __cam: camera })
+  if (HOOKS) Object.assign(window, { __cam: camera })
   useFrame(({ clock }, dt) => {
     PAINT.uWindT.value = clock.elapsedTime
     // bayangan desa biru-ungu segar; di ruang nonton mawar-cokelat hangat supaya lantai kayu tidak keabuan
@@ -466,7 +497,7 @@ function CameraRig({ scene }: { scene: Scene }) {
     let target: THREE.Vector3
     let off: THREE.Vector3
     // pandang sedikit ke arah jalan, kamera terasa "mengikuti" gerak
-    const want = new THREE.Vector2(Math.sin(nav.heading), Math.cos(nav.heading)).multiplyScalar(nav.speed * (scene === 'room' ? 0.5 : 1.3))
+    const want = camWant.set(Math.sin(nav.heading), Math.cos(nav.heading)).multiplyScalar(nav.speed * (scene === 'room' ? 0.5 : 1.3))
     ahead.current.lerp(want, 1 - Math.exp(-2.2 * dt))
     if (phase === 'lock' || phase === 'opening') {
       target = new THREE.Vector3(0, 1.2, -4.9)
@@ -475,8 +506,8 @@ function CameraRig({ scene }: { scene: Scene }) {
       nav.camYaw = 0
       const fx = portrait ? 0.85 : 0.5
       // kamera lebih rendah & dekat: dinding mengisi bingkai atas, lantai mengisi bingkai bawah
-      target = new THREE.Vector3(THREE.MathUtils.clamp((nav.pos.x + ahead.current.x) * fx, -2.4, 2.6), 0.95, THREE.MathUtils.clamp(nav.pos.z * 0.35, -0.7, 0.9) - (portrait ? 0.9 : 0))
-      off = portrait ? new THREE.Vector3(0, 7.6, 8.6) : new THREE.Vector3(0, 4.3, 7.4)
+      target = camTarget.set(THREE.MathUtils.clamp((nav.pos.x + ahead.current.x) * fx, -2.4, 2.6), 0.95, THREE.MathUtils.clamp(nav.pos.z * 0.35, -0.7, 0.9) - (portrait ? 0.9 : 0))
+      off = portrait ? camOff.set(0, 7.6, 8.6) : camOff.set(0, 4.3, 7.4)
       if (!REDUCED) {
         // sedikit menyamping mengikuti posisi pemain (kesan 3/4), plus napas kamera yang sangat halus
         off.x += THREE.MathUtils.clamp(nav.pos.x, -3, 3) * 0.18
@@ -489,7 +520,7 @@ function CameraRig({ scene }: { scene: Scene }) {
       if (dt > 0) {
         const vx = (nav.pos.x - C.last.x) / dt
         const vz = (nav.pos.z - C.last.y) / dt
-        C.vel.lerp(new THREE.Vector2(THREE.MathUtils.clamp(vx, -4, 4), THREE.MathUtils.clamp(vz, -4, 4)), 1 - Math.exp(-1.6 * dt))
+        C.vel.lerp(camVel.set(THREE.MathUtils.clamp(vx, -4, 4), THREE.MathUtils.clamp(vz, -4, 4)), 1 - Math.exp(-1.6 * dt))
       }
       C.last.set(nav.pos.x, nav.pos.z)
       C.idle = nav.speed < 0.05 && !talking() ? C.idle + dt : 0
@@ -521,10 +552,16 @@ function CameraRig({ scene }: { scene: Scene }) {
       const cy = Math.cos(C.yaw)
       // titik pandang: kepala pemain + sedikit ke depan, supaya cakrawala & bangunan terlihat megah
       const lead = (portrait ? 1.5 : 2.1) * (1 - C.rest * 0.6)
-      target = new THREE.Vector3(nav.pos.x - sy * lead + ahead.current.x * 0.5, 1.12 + jumpY() * 0.3 - C.rest * 0.08, nav.pos.z - cy * lead + ahead.current.y * 0.5)
-      const back = (portrait ? 7.3 : 5.3) * (1 - C.rest * 0.24)
-      const up = (portrait ? 1.8 : 1.6) + C.rest * (portrait ? 0.3 : 0.12)
-      off = new THREE.Vector3(sy * back, up, cy * back)
+      target = camTarget.set(nav.pos.x - sy * lead + ahead.current.x * 0.5, 1.12 + jumpY() * 0.3 - C.rest * 0.14, nav.pos.z - cy * lead + ahead.current.y * 0.5)
+      const back = (portrait ? 7.3 : 5.3) * (1 - C.rest * 0.2)
+      const up = (portrait ? 1.8 : 1.6) + C.rest * (portrait ? 0.3 : 1.15)
+      off = camOff.set(sy * back, up, cy * back)
+      // diam: sudut 3/4 dari atas (konsep #3). Hanya geser kamera; arah kendali (camYaw) tidak ikut berputar
+      if (!portrait && C.rest > 0.001) {
+        const a = C.rest * 0.2
+        off.x = Math.sin(C.yaw + a) * back
+        off.z = Math.cos(C.yaw + a) * back
+      }
       // ayunan samping: kamera tertinggal dari arah gerak, memberi paralaks
       if (!REDUCED) {
         off.x -= C.vel.x * 0.22
@@ -558,7 +595,7 @@ function CameraRig({ scene }: { scene: Scene }) {
         audioWorld.region = reg
       }
     }
-    let goal = target.clone().add(off)
+    let goal = camGoal.copy(target).add(off)
     let speed = 3
     const theater = useTheater.getState()
     if (scene === 'village' && phase === 'start') {
@@ -668,9 +705,17 @@ function prologueAt(sec: number, endPos: THREE.Vector3, endLook: THREE.Vector3):
   return [proPos.getPoint(u), proLook.getPoint(u)]
 }
 
+// kotak bayangan (setengah lebar, m): ruangan ±7, desa ±14 di depan kamera
+const SHADOW_HALF = { room: 7, village: 14 }
+const sunDir = new THREE.Vector3()
+const sunR = new THREE.Vector3()
+const sunU = new THREE.Vector3()
+const UP = new THREE.Vector3(0, 1, 0)
 function Sun({ scene }: { scene: Scene }) {
   const light = useRef<THREE.DirectionalLight>(null)
   const { scene: root, gl } = useThree()
+  const since = useRef(Infinity) // detik sejak peta bayangan terakhir digambar
+  const size = shadowSize(scene === 'room')
   useEffect(() => {
     const l = light.current
     if (!l) return
@@ -679,45 +724,70 @@ function Sun({ scene }: { scene: Scene }) {
       root.remove(l.target)
     }
   }, [root])
-  useFrame(() => {
+  useFrame((_, dt) => {
     const l = light.current
     if (!l) return
-    // finale: matahari hampir mati, bayangan tidak perlu digambar ulang tiap frame
-    gl.shadowMap.autoUpdate = useFinale.getState().step === 'off'
+    // Peta bayangan digambar 30x per detik (15x saat HP berat), bukan tiap frame. Di antaranya peta & matriks
+    // lama dipakai bersama, jadi bayangan tetap menempel di tempatnya. Finale: matahari hampir mati, tidak perlu.
+    gl.shadowMap.autoUpdate = false
+    since.current += dt
+    const period = 1 / tier.shadowHz
+    if (since.current >= period - 0.004 && (since.current === Infinity || useFinale.getState().step === 'off')) {
+      since.current = since.current > period * 2 ? 0 : since.current - period
+      gl.shadowMap.needsUpdate = true
+    }
     // desa: kotak bayangan digeser ke depan kamera, karena kamera rendah melihat jauh ke depan
-    const c = scene === 'room' ? new THREE.Vector3(0, 0, 0) : new THREE.Vector3(nav.pos.x - Math.sin(nav.camYaw) * 7, 0, nav.pos.z - Math.cos(nav.camYaw) * 7)
+    let cx = 0
+    let cy = 0
+    let cz = 0
     if (scene === 'village') {
+      cx = nav.pos.x - Math.sin(nav.camYaw) * 7
+      cz = nav.pos.z - Math.cos(nav.camYaw) * 7
       // matahari turun & memerah saat senja; malam jadi cahaya bulan biru lembut
       const v = daytime.v
-      l.position.set(c.x + num3(9, 10, -5, v), num3(8.5, 5.5, 11, v), c.z + num3(8, 7, 7, v))
+      // siang ±51° (dulu ±35°: bayangan pohon memanjang dan menutupi separuh tanah); senja tetap rendah, tapi tidak bergaris panjang
+      sunDir.set(num3(6.5, 9, -5, v), num3(11, 7, 11, v), num3(6, 6.5, 6.5, v))
       l.intensity = num3(2.3, 2.0, 0.95, v)
       l.color.copy(mix3('#ffe6bd', '#ff9a5c', '#a9bcff', v))
+      // pusat kotak dikunci ke kisi texel (di bidang cahaya): tepi bayangan tidak merayap saat kamera jalan
+      const texel = (SHADOW_HALF.village * 2) / size
+      sunR.crossVectors(UP, sunDir).normalize()
+      sunU.crossVectors(sunDir, sunR).normalize()
+      const r = cx * sunR.x + cz * sunR.z
+      const u = cx * sunU.x + cz * sunU.z
+      const dr = Math.round(r / texel) * texel - r
+      const du = Math.round(u / texel) * texel - u
+      cx += sunR.x * dr + sunU.x * du
+      cy += sunU.y * du
+      cz += sunR.z * dr + sunU.z * du
     } else {
       // cahaya "jendela" hangat dari kanan-belakang (sisi jendela): bayangan perabot jatuh ke kiri &
       // sedikit ke arah kamera, jadi bayangan kontak di bawah sofa/meja/kue terlihat dari sudut kamera
-      l.position.set(c.x + 6, 10, c.z - 1.5)
+      sunDir.set(6, 10, -1.5)
       l.intensity = 1.9 * (1 - dimNow.v * (useFinale.getState().step !== 'off' ? 0.95 : 0.8))
     }
-    l.target.position.set(c.x, 0, c.z)
+    l.position.set(cx + sunDir.x, cy + sunDir.y, cz + sunDir.z)
+    l.target.position.set(cx, cy, cz)
   })
+  const half = SHADOW_HALF[scene === 'room' ? 'room' : 'village']
   return (
     <directionalLight
       ref={light}
       intensity={scene === 'room' ? 1.3 : 1.5}
       color="#fff4e0"
       castShadow
-      shadow-mapSize={LITE || (TOUCH && !TABLET) || (scene === 'room' && !TABLET) ? [1024, 1024] : [2048, 2048]}
+      shadow-mapSize={[size, size]}
       // kotak bayangan lebih rapat (ruangan ±7, desa ±14 di depan kamera): texel ±2x lebih tajam
       // dengan ukuran map yang sama, jadi bayangan kontak di kaki/perabot terbaca tanpa biaya tambahan
-      shadow-camera-left={scene === 'room' ? -7 : -14}
-      shadow-camera-right={scene === 'room' ? 7 : 14}
-      shadow-camera-top={scene === 'room' ? 7 : 14}
-      shadow-camera-bottom={scene === 'room' ? -7 : -14}
+      shadow-camera-left={-half}
+      shadow-camera-right={half}
+      shadow-camera-top={half}
+      shadow-camera-bottom={-half}
       shadow-camera-near={1}
       shadow-camera-far={40}
       shadow-bias={-0.0005}
       shadow-normalBias={scene === 'room' ? 0.06 : 0.025} // ruangan: perabot bersudut bulat (sofa) tidak berarsir oleh bayangannya sendiri
-      shadow-intensity={scene === 'room' ? 0.85 : 0.7} // tetap berwarna (bukan hitam), tapi kini terbaca jelas
+      shadow-intensity={scene === 'room' ? 0.85 : 0.5} // tetap berwarna (bukan hitam), tapi kini terbaca jelas
     />
   )
 }
@@ -727,6 +797,8 @@ function Marker({ spot }: { spot: Spot }) {
   const showing = useTheater((t) => t.stage !== 'idle')
   // selama dialog tanda disembunyikan, supaya tidak menutupi adegan
   const chatting = useDialog((d) => d.lines.length > 0)
+  // di dalam rumah layar & perabot berdekatan: permata kecil saja, tanpa cincin lantai
+  const room = spot.id.startsWith('in-')
   const live = useGame((s) => spotMarked(spot.id, s) && (s.phase === 'world' || s.phase === 'interior')) && !showing && !chatting
   const ref = useRef<THREE.Group>(null)
   const ring = useRef<THREE.Mesh>(null)
@@ -762,7 +834,7 @@ function Marker({ spot }: { spot: Spot }) {
       </mesh>
       {live && (
         <>
-          <group ref={ref}>
+          <group ref={ref} scale={room ? 0.55 : 1}>
             <mesh material={mat} scale={[1, 1.45, 1]}>
               <octahedronGeometry args={[0.27, 0]} />
             </mesh>
@@ -771,10 +843,12 @@ function Marker({ spot }: { spot: Spot }) {
               <meshBasicMaterial color={story ? '#c9f5da' : special ? '#ffc2d4' : '#fff1b8'} transparent opacity={0.35} depthWrite={false} />
             </mesh>
           </group>
-          <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[spot.stand[0] - spot.at[0], 0.04, spot.stand[1] - spot.at[1]]}>
-            <ringGeometry args={[0.42, 0.52, 32]} />
-            <meshBasicMaterial color={story ? '#5fd08f' : special ? '#ff8fb1' : '#ffd166'} transparent opacity={0.7} depthWrite={false} />
-          </mesh>
+          {!room && (
+            <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[spot.stand[0] - spot.at[0], 0.04, spot.stand[1] - spot.at[1]]}>
+              <ringGeometry args={[0.42, 0.52, 32]} />
+              <meshBasicMaterial color={story ? '#5fd08f' : special ? '#ff8fb1' : '#ffd166'} transparent opacity={0.7} depthWrite={false} />
+            </mesh>
+          )}
         </>
       )}
     </group>
@@ -828,7 +902,7 @@ function World({ scene }: { scene: Scene }) {
   const spots = LAYOUT[scene].spots
   const gl = useThree((s) => s.gl)
   const sceneObj = useThree((s) => s.scene)
-  if (import.meta.env.DEV) Object.assign(window, { __gl: gl, __scene: sceneObj, __THREE: THREE })
+  if (HOOKS) Object.assign(window, { __gl: gl, __scene: sceneObj, __THREE: THREE })
   return (
     <>
       <Sky room={scene === 'room'} />
@@ -848,6 +922,11 @@ function World({ scene }: { scene: Scene }) {
       {scene === 'village' && <Pickups />}
       <Fx scene={scene} />
       {scene === 'village' && <Challenges />}
+      {scene === 'village' && <Cozy />}
+      {scene === 'village' && <DeliveryBox />}
+      <HomeDecor scene={scene} />
+      <PhotoMode />
+      {scene === 'room' && <FavFrame />}
       {scene === 'village' && <Secrets />}
       {scene === 'village' && <Life />}
       <Bursts />
@@ -881,18 +960,24 @@ function World({ scene }: { scene: Scene }) {
 // Pindah adegan: taruh pemain di tempat yang masuk akal.
 function useScenePlacement(scene: Scene) {
   const last = useRef<Scene | null>(null)
+  // posisi ditaruh saat render (dunia yang baru dipasang langsung membacanya); shot kamera mengubah store yang
+  // didengar Letterbox, jadi harus menunggu efek: setState saat render memicu peringatan React
+  const shot = useRef<['enter' | 'exit', number] | null>(null)
   if (last.current !== scene) {
     // balik dari film: berdiri di samping sofa
     if (scene === 'room') {
       placePlayer('room', useGame.getState().gave ? [-1.65, 0.2] : undefined, useGame.getState().gave ? Math.PI / 2 : Math.PI)
-      cue('enter', 2600)
+      shot.current = ['enter', 2600]
     } else if (last.current === 'room') {
       placePlayer('village', [0, -3.7], 0)
-      cue('exit', 2200)
-    }
-    else if (last.current === null && nav.scene !== 'village') placePlayer('village', undefined, Math.PI)
+      shot.current = ['exit', 2200]
+    } else if (last.current === null && nav.scene !== 'village') placePlayer('village', undefined, Math.PI)
     last.current = scene
   }
+  useLayoutEffect(() => {
+    if (shot.current) cue(...shot.current)
+    shot.current = null
+  }, [scene])
   // grid pathfinding desa (pulau besar) dibangun saat menganggur, bukan saat ketukan pertama
   useEffect(() => {
     const id = setTimeout(() => warmNav(scene), 1200)
@@ -1000,6 +1085,8 @@ export default function Stage() {
   const stick = useStick(wrap)
   // lembar puzzle/jendela menutupi dunia: berhenti menggambar supaya tidak berat
   const paused = usePause((p) => p.paused)
+  const dpr = useTier((t) => t.dpr)
+  const ready = useReady((r) => r.ready)
   const covered = phase === 'puzzle' || overlay === 'arcade' || overlay === 'photobooth' || overlay === 'fishing' || overlay === 'bakery'
   return (
     // "graded": color grade dikerjakan shader GRADE (Post), jadi filter CSS kanvas dimatikan supaya
@@ -1009,10 +1096,10 @@ export default function Stage() {
         frameloop={covered || paused ? 'never' : 'always'}
         // PCF (bukan PCFSoft): tepi bayangan lebih tegas ala cel, biaya sama/lebih murah
         shadows="percentage"
-        dpr={LITE ? 1 : TOUCH ? [1, 1.5] : [1, 1.75]}
+        dpr={dpr}
         onCreated={({ gl }) => {
           // tone mapping Neutral: highlight lampu/pintu meluruh lembut, warna cel tetap jenuh.
-          // Dengan post: diterapkan oleh OutputPass; mode ringan (tanpa post): langsung oleh renderer.
+          // Dengan post: diterapkan oleh CelPipeline; mode ringan (tanpa post): langsung oleh renderer.
           gl.toneMapping = TONE_MAPPING
           gl.toneMappingExposure = TONE_EXPOSURE
           // konteks WebGL hilang (GPU HP kewalahan): pindah ke mode ringan
@@ -1030,12 +1117,13 @@ export default function Stage() {
           })
         }}
         camera={{ fov: 40, position: [0, 12, 20], near: 0.1, far: 170 }}
-        gl={{ antialias: true, toneMapping: TONE_MAPPING, toneMappingExposure: TONE_EXPOSURE }}
+        // dengan post, adegan digambar ke target MSAA sendiri: kanvas cukup warna saja
+        gl={{ antialias: LITE, depth: LITE, stencil: false, toneMapping: TONE_MAPPING, toneMappingExposure: TONE_EXPOSURE }}
       >
         <World key={scene} scene={scene} />
       </Canvas>
       {/* fade lembut tiap pindah adegan (desa ↔ rumah) */}
-      <div key={scene} className="scene-fade" aria-hidden />
+      <div key={scene} className={'scene-fade' + (ready ? '' : ' hold')} aria-hidden />
       {/* gradasi warna sinematik: vinyet lembut di tepi layar */}
       <div className="cine-vignette" aria-hidden />
       <Letterbox />
@@ -1049,4 +1137,4 @@ export default function Stage() {
 }
 
 // Hanya di mode dev: dipakai bot tes untuk membaca posisi pemain.
-if (import.meta.env.DEV) Object.assign(window, { __nav: { nav, walkTo, interact }, __ch: useCh })
+if (HOOKS) Object.assign(window, { __nav: { nav, walkTo, interact }, __ch: useCh })

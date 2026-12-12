@@ -6,6 +6,7 @@ import { startCloud } from './cloud'
 import { installUiSound } from './ui/uiSound'
 import './ui/polish.css'
 import './ui/endless.css'
+import './ui/fase3.css'
 
 startAudioDirector()
 installUiSound()

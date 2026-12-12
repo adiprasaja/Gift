@@ -22,6 +22,7 @@ import Wish from './apps/Wish'
 import Arcade from './apps/Arcade'
 import Photobooth from './apps/Photobooth'
 import Desktop from './apps/Desktop'
+import { useReady } from './world/ready'
 import { useNear, LAYOUT, type SpotId } from './world/layout'
 import { chapter, finishBakery, finishFishing, finishOrder, interact, spotLabel, spotLive, startFinale } from './world/actions'
 import { HEARTS, TOYS, toysGot } from './world/layout'
@@ -46,8 +47,14 @@ import GiftIntro from './ui/GiftIntro'
 import { CloudAsk } from './ui/SavePanel'
 import DevSkip from './ui/DevSkip' // DEV: hapus bersama ui/DevSkip.tsx
 import { Compass, MusicButton, PauseButton, PauseMenu, Tutorial, useGlobalKeys } from './ui/GameUi'
+import { HOOKS } from './hooks'
+import { HideHud, RideChip, TodPicker } from './ui/CozyHud'
+import { CameraButton, DeliveryChip, DeliveryOffer, PhotoHud } from './ui/Fase3Hud'
 
 const Stage = lazy(() => import('./world/Stage'))
+// pengukur performa: hanya dengan `?perf` di URL, dan baru diunduh saat itu
+const PERF = new URLSearchParams(location.search).has('perf')
+const PerfPanel = lazy(() => import('./ui/PerfPanel'))
 const EASE = [0.22, 1, 0.36, 1] as const
 const PUZZLE = { ticket: Ticket, prambanan: Stars, cake: Cipher, route: Route }
 
@@ -768,6 +775,7 @@ export default function App() {
             <Suspense fallback={<Loading />}>
               <Stage />
             </Suspense>
+            <Warming />
           </div>
         ) : (
           (phase === 'world' || phase === 'interior') && <Fallback />
@@ -777,6 +785,12 @@ export default function App() {
       {(phase === 'world' || phase === 'interior') && !overlay && <NearPrompt />}
       {(phase === 'world' || phase === 'interior') && !overlay && <Quest />}
       {phase === 'world' && !overlay && <ChallengeHud />}
+      {phase === 'world' && !overlay && <HideHud />}
+      {phase === 'world' && !overlay && <TodPicker />}
+      {phase === 'world' && !overlay && <RideChip />}
+      {phase === 'world' && !overlay && <DeliveryOffer />}
+      {phase === 'world' && !overlay && <DeliveryChip />}
+      {hasWebGL && <PhotoHud />}
       {phase === 'opening' && <div className="fade-white" aria-hidden />}
 
       <AnimatePresence>{(phase === 'start' || phase === 'end') && gift !== 'wrap' && <Title key="title" fromGift={gift === 'reveal'} />}</AnimatePresence>
@@ -823,6 +837,7 @@ export default function App() {
       {phase === 'world' && hasWebGL && <HeartCount />}
       {(phase === 'world' || phase === 'interior') && !finale && <JournalButton />}
       {(phase === 'world' || phase === 'interior') && hasWebGL && !overlay && !finale && <JumpButton />}
+      {hasWebGL && <CameraButton />}
       {phase === 'world' && <ErrandChip />}
       {phase === 'world' && !overlay && !finale && <EndlessHud />}
       <ItemBanner />
@@ -832,9 +847,22 @@ export default function App() {
       <PhaseWipe />
       <RotateHint />
       {phase === 'interior' && <FinaleTitle />}
+      {PERF && hasWebGL && (
+        <Suspense fallback={null}>
+          <PerfPanel />
+        </Suspense>
+      )}
       {import.meta.env.DEV && <DevSkip />}
     </main>
   )
+}
+
+// dunia sudah dipasang tapi shadernya masih dikompilasi (pertama kali saja; pindah adegan memakai tirai Stage)
+let warmed = false
+function Warming() {
+  const ready = useReady((r) => r.ready)
+  if (ready) warmed = true
+  return ready || warmed ? null : <Loading />
 }
 
 // HP tegak: ajak dimiringkan, karena game ini dirancang untuk landscape. Bisa diabaikan.
@@ -1093,7 +1121,7 @@ const AV_CREDITS: [string, string][] = [
 
 // Hanya di mode dev (tidak ikut ke versi online): lompat antar fase lewat URL untuk ngetes,
 // misalnya ?phase=desk&solved=4&active=ticket. Dipakai tools/snap.mjs dan tools/play.mjs.
-if (import.meta.env.DEV) {
+if (HOOKS) {
   Object.assign(window, { __game: useGame })
   const q = new URLSearchParams(location.search)
   const phase = q.get('phase') as Phase | null

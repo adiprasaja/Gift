@@ -1,6 +1,6 @@
 import { useFrame } from '@react-three/fiber'
 import { Instance, Instances } from '@react-three/drei'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import * as THREE from 'three'
 import { mapCanvas, ticketCanvas } from '../art'
@@ -160,7 +160,11 @@ function NightLights() {
   const lampMat = toon('#fff4cf', { emissive: '#ffd27a' })
   const glass = toon('#bfe6ff', { emissive: '#7fbfe8' })
   const cloud = toon('#ffffff', { emissive: '#e9f6ff' })
-  const sprite = useMemo(() => new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }), [])
+  const halo = useMemo(() => haloMaterial(glowTexture()), [])
+  const halos = useRef<THREE.InstancedMesh>(null)
+  useLayoutEffect(() => {
+    LAMPS.forEach(([x, z], i) => halos.current!.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 1.62, z)))
+  }, [])
   useFrame(({ clock }) => {
     const v = daytime.v
     const t = clock.elapsedTime
@@ -170,15 +174,47 @@ function NightLights() {
     glass.emissive.copy(mix3('#7fbfe8', '#ffb46b', '#ffc46b', v))
     glass.emissiveIntensity = num3(0.9, 1.1, 1.6, v)
     cloud.emissive.copy(mix3('#e9f6ff', '#ffb8a0', '#4a4f88', v))
-    sprite.opacity = Math.max(0, Math.min(1, v - 0.5))
+    halo.uniforms.uOpacity.value = Math.max(0, Math.min(1, v - 0.5))
+    if (halos.current) halos.current.visible = halo.uniforms.uOpacity.value > 0 // siang: tidak digambar sama sekali
   })
   return (
-    <group>
-      {LAMPS.map(([x, z], i) => (
-        <sprite key={i} material={sprite} position={[x, 1.62, z]} scale={1.6} />
-      ))}
-    </group>
+    <instancedMesh ref={halos} args={[undefined, halo, LAMPS.length]} frustumCulled={false} visible={false} raycast={() => {}}>
+      <planeGeometry args={[1.6, 1.6]} />
+    </instancedMesh>
   )
+}
+// pendar lampu: papan ber-instance yang selalu menghadap kamera (satu draw call untuk semua lampu, dulu satu sprite tiap lampu)
+function haloMaterial(map: THREE.Texture) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uMap: { value: map }, uOpacity: { value: 0 } },
+    vertexShader: `
+varying vec2 vUv;
+#include <common>
+#include <fog_pars_vertex>
+void main() {
+  vUv = uv;
+  vec4 mvPosition = modelViewMatrix * vec4(instanceMatrix[3].xyz, 1.0);
+  mvPosition.xy += position.xy;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`,
+    fragmentShader: `
+uniform sampler2D uMap;
+uniform float uOpacity;
+varying vec2 vUv;
+#include <common>
+#include <fog_pars_fragment>
+void main() {
+  gl_FragColor = texture2D(uMap, vUv);
+  gl_FragColor.a *= uOpacity;
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: true,
+  })
 }
 
 // Lampu taman: semua bagian digabung per material lalu di-instance (4 draw call untuk semua lampu).
@@ -232,27 +268,47 @@ function InstancedAt({ geometry, material, at, shadow }: { geometry: THREE.Buffe
 
 // Atap pelana: prisma segitiga memanjang di sumbu x.
 
-// Asap cerobong: bola-bola putih yang naik dan memudar.
+// Asap cerobong: bola-bola putih yang naik dan memudar (satu InstancedMesh per cerobong, pudar per instance).
+const PUFFS = 5
+const smokeMaterial = (() => {
+  let m: THREE.MeshBasicMaterial | null = null
+  return () => {
+    if (m) return m
+    m = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, depthWrite: false })
+    m.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFade;\nvarying float vFade;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade = aFade;')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFade;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vFade;')
+    }
+    m.customProgramCacheKey = () => 'smoke'
+    return m
+  }
+})()
+const puffM = new THREE.Matrix4()
 function Smoke({ position }: { position: [number, number, number] }) {
-  const ref = useRef<THREE.Group>(null)
-  const mats = useMemo(() => Array.from({ length: 5 }, () => new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, depthWrite: false })), [])
+  const ref = useRef<THREE.InstancedMesh>(null)
+  const geo = useMemo(() => {
+    const g = leafPuff(1).clone()
+    g.setAttribute('aFade', new THREE.InstancedBufferAttribute(new Float32Array(PUFFS), 1))
+    // kolom asap utuh, supaya yang di luar layar tetap dibuang
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0.25, 0.8, 0), 1.6)
+    return g
+  }, [])
+  useEffect(() => () => geo.dispose(), [geo])
   useFrame(({ clock }) => {
-    ref.current?.children.forEach((c, i) => {
-      const k = (clock.elapsedTime * 0.25 + i / 5) % 1
-      c.position.set(Math.sin(k * 4 + i) * 0.15 + k * 0.5, k * 1.6, 0)
-      c.scale.setScalar(0.15 + k * 0.35)
-      mats[i].opacity = 0.75 * (1 - k)
-    })
+    const m = ref.current
+    if (!m) return
+    const fade = geo.attributes.aFade as THREE.InstancedBufferAttribute
+    for (let i = 0; i < PUFFS; i++) {
+      const k = (clock.elapsedTime * 0.25 + i / PUFFS) % 1
+      const s = 0.15 + k * 0.35
+      m.setMatrixAt(i, puffM.makeScale(s, s, s).setPosition(Math.sin(k * 4 + i) * 0.15 + k * 0.5, k * 1.6, 0))
+      fade.setX(i, 0.75 * (1 - k))
+    }
+    m.instanceMatrix.needsUpdate = true
+    fade.needsUpdate = true
+    m.boundingSphere ??= geo.boundingSphere!.clone()
   })
-  return (
-    <group ref={ref} position={position}>
-      {mats.map((m, i) => (
-        <mesh key={i} material={m}>
-          <primitive object={leafPuff(1)} attach="geometry" />
-        </mesh>
-      ))}
-    </group>
-  )
+  return <instancedMesh ref={ref} args={[geo, smokeMaterial(), PUFFS]} position={position} />
 }
 
 function House() {
@@ -1029,7 +1085,8 @@ function Gate() {
             }
             // sulur turun di tiang
             for (const x of [-1.2, 1.2]) for (let y = 0.6; y < 2.3; y += 0.18) k.sphere(y % 0.36 < 0.18 ? 'leaf' : 'leafD', 0.07, { x: x + Math.sin(y * 6) * 0.1, y, z: 0.13, sz: 0.5, seg: 6 })
-            signHangers(k, 0, 1.95, 0.1, 1.8)
+            // papan nama berdiri di atas balok, di dalam lengkung: bukaan gerbang kosong, jembatan & pantai terlihat
+            signHangers(k, 0, 2.32, 0.1, 1.35)
           })
           // pagar kayu: tiang berujung bulat + dua palang
           for (const sx of [-1, 1])
@@ -1070,8 +1127,8 @@ function Gate() {
         }}
       />
       {[12.42, 12.38].map((z, i) => (
-        <mesh key={z} position={[0, 1.78, z]} rotation={[0, i ? Math.PI : 0, 0]}>
-          <planeGeometry args={[1.8, 0.6]} />
+        <mesh key={z} position={[0, 2.72, z]} rotation={[0, i ? Math.PI : 0, 0]}>
+          <planeGeometry args={[1.35, 0.45]} />
           <meshBasicMaterial map={sign} alphaTest={0.5} toneMapped={false} />
         </mesh>
       ))}

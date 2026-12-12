@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { motion } from 'motion/react'
 import { catDo, closeCatMenu, useCatMenu } from '../catmenu'
+import { cozyApi } from '../cozy'
 import { useGame } from '../store'
 import { useDialog } from '../dialog'
 import { BOND_GIFTS, giftOpen, type WearId } from '../bond'
@@ -23,6 +24,8 @@ export default function CatMenu() {
   // pindah adegan: menu ditutup
   useEffect(() => closeCatMenu(), [phase])
   const talk = useDialog((s) => s.lines.length > 0)
+  // petak umpet (Fase 2 C2): setelah Cotton pulang, hanya di desa
+  const hideOpen = useGame((s) => s.mochi === 'home' && s.phase === 'world')
   if (!cat || talk) return null
   const i = INFO[cat]
   const lvl = Math.floor(bond)
@@ -60,6 +63,17 @@ export default function CatMenu() {
         <button disabled={busy || bond < 4} onClick={() => catDo(cat, 'roll')} title={bond < 4 ? 'butuh kedekatan 4♥' : ''}>
           {bond < 4 ? '🔒 ' : ''}guling!
         </button>
+        {hideOpen && (
+          <button
+            disabled={busy}
+            onClick={() => {
+              closeCatMenu()
+              cozyApi.startHide()
+            }}
+          >
+            petak umpet
+          </button>
+        )}
       </div>
       <div className="cm-wear" role="group" aria-label={`aksesori ${i.name}`}>
         {accs.map((g) => {

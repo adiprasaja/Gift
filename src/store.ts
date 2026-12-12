@@ -73,6 +73,19 @@ function legacyArcade(): ArcadeRec {
 // antar pesanan: roti hangat (Pak Roti → Kakek Laut) → kerang (Kakek → Bu Melati) → pita (hadiah)
 export type Errand = null | 'roti' | 'kerang' | 'done'
 const STATS0: Stats = { fish: 0, jumps: 0, recipes: [], hintUsed: false, cakes: [], bouquets: [] }
+// Fase 3: pesanan yang diantar sendiri (C3), album foto (C4)
+export interface Delivery {
+  who: string
+  kind: 'kue' | 'buket'
+  stars: number // bintang dari dapur/toko — tidak pernah berubah karena pengantaran
+}
+export interface PhotoSave {
+  fav: string | null // id foto favorit yang dipajang di rumah
+  done: string[] // permintaan foto yang sudah dipenuhi: 'YYYY-MM-DD:id'
+  n: number // jumlah foto yang pernah diambil
+  got: number // jumlah permintaan foto yang pernah dipenuhi
+}
+export const PHOTO0: PhotoSave = { fav: null, done: [], n: 0, got: 0 }
 export type MochiState = 'unknown' | 'lost' | 'following' | 'home'
 
 interface Game {
@@ -107,6 +120,15 @@ interface Game {
   extras: string[] // stiker harian / langka / emas, terpisah dari 17 stiker cerita
   bondMax: BondMax // bond tertinggi yang pernah dicapai: penentu hadiah
   wear: Record<'choco' | 'cotton', WearId | null>
+  // --- Fase 2 (mekanik santai, lihat cozy.ts)
+  tod: number // waktu pilihan setelah tamat: 0 pagi, 1 sore, 2 malam (bawaan malam = seperti sebelumnya)
+  hideSeen: string[] // tempat petak umpet yang pernah ditemukan
+  // --- Fase 3 (lihat delivery.ts, decor.ts, photo.ts)
+  delivery: Delivery | null // pesanan yang sedang diantar sendiri (opsional, tanpa waktu)
+  delivered: number // jumlah pesanan yang diantar sendiri
+  decor: Record<string, string> // titik hias → pilihan yang dipasang
+  owned: string[] // barang hias yang sudah dibeli: 'titik:pilihan'
+  photo: PhotoSave // catatan foto (isi fotonya sendiri TIDAK di simpanan, lihat photo.ts)
   go: (phase: Phase) => void
   open: (id: EvidenceId) => void
   solve: () => void
@@ -158,6 +180,13 @@ export const useGame = create<Game>()(
       extras: [],
       bondMax: { choco: 0, cotton: 0 },
       wear: { choco: null, cotton: null },
+      tod: 2,
+      hideSeen: [],
+      delivery: null,
+      delivered: 0,
+      decor: {},
+      owned: [],
+      photo: PHOTO0,
       go: (phase) => set({ phase, overlay: null }),
       open: (id) => set({ active: id, phase: 'puzzle', overlay: null }),
       solve: () => {
@@ -210,7 +239,7 @@ export const useGame = create<Game>()(
       flag: (f) => set((s) => (s.flags.includes(f) ? s : { flags: [...s.flags, f] })),
       // main lagi: progres cerita direset, tapi Buku Stiker & catatan (ikan, lompat, resep) tetap jadi koleksi
       restart: () =>
-        set({ phase: 'intro', solved: [], digits: [0, 0, 0, 0], active: null, unlocked: false, letterRead: false, wished: false, overlay: null, mochi: 'unknown', flower: null, gave: false, watched: false, hearts: [], reels: [], flags: [], cake: null, bouquet: null, treats: 3, bond: { choco: 0, cotton: 0 }, stats: { ...get().stats, hintUsed: false }, errand: null }),
+        set({ phase: 'intro', solved: [], digits: [0, 0, 0, 0], active: null, unlocked: false, letterRead: false, wished: false, overlay: null, mochi: 'unknown', flower: null, gave: false, watched: false, hearts: [], reels: [], flags: [], cake: null, bouquet: null, treats: 3, bond: { choco: 0, cotton: 0 }, stats: { ...get().stats, hintUsed: false }, errand: null, delivery: null }),
     }),
     {
       name: 'opb-v2',
@@ -241,6 +270,13 @@ export const useGame = create<Game>()(
         extras: s.extras,
         bondMax: s.bondMax,
         wear: s.wear,
+        tod: s.tod,
+        hideSeen: s.hideSeen,
+        delivery: s.delivery,
+        delivered: s.delivered,
+        decor: s.decor,
+        owned: s.owned,
+        photo: s.photo,
       }),
       // simpanan lama tanpa field baru: isi default
       merge: (p, cur) => {
@@ -255,6 +291,8 @@ export const useGame = create<Game>()(
           arcade: { tangkap: legacyArcade(), ...o.arcade },
           fishBook: { ...legacyBook(), ...o.fishBook },
           bondMax: o.bondMax ?? { choco: b.choco, cotton: b.cotton },
+          photo: { ...PHOTO0, ...o.photo },
+          decor: { ...o.decor },
         }
       },
     },

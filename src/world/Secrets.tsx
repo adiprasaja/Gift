@@ -42,16 +42,20 @@ function Envelope({ i }: { i: number }) {
     const g = ref.current
     if (!g) return
     const got = useGame.getState().flags.includes(secretFlag(i))
-    g.visible = !got
-    if (got) return
+    const d = Math.hypot(nav.pos.x - x, nav.pos.z - z)
+    // dari jauh amplopnya cuma beberapa piksel: tidak digambar, lalu membesar halus saat didekati (20 → 16 m)
+    const k = got ? 0 : 1 - THREE.MathUtils.smoothstep(d, 16, 20)
+    g.visible = k > 0
+    if (!k) return
+    g.scale.setScalar(k)
     const t = clock.elapsedTime
     g.position.y = 0.32 + Math.sin(t * 1.8 + i) * 0.05
     g.rotation.y = t * 0.6 + i
-    const d = Math.hypot(nav.pos.x - x, nav.pos.z - z)
     // kilau baru tampak dari dekat
     if (glow.current) {
       const m = glow.current.material as THREE.SpriteMaterial
       m.opacity = THREE.MathUtils.clamp(1 - (d - 4) / 6, 0, 1) * (0.55 + Math.sin(t * 4) * 0.25)
+      glow.current.visible = m.opacity > 0
     }
     const st = useGame.getState()
     if (d < 0.95 && st.phase === 'world' && !st.overlay && !talking()) found(i)
