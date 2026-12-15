@@ -7,6 +7,7 @@ import { useDialog, voice, type Emotion } from '../dialog'
 import { faceTextures, HAIR_BASE, hairTexture, laceTexture, pleatTexture, type Expr } from './dollArt'
 import { LITE } from './quality'
 import { LIVE, skinRigid } from './batch'
+import { DYN_CASTERS, sunShadow } from './cull'
 import { toon, toonClean, toonSoft } from './toon'
 
 // Boneka bergaya film animasi, dibuat seluruhnya dari kode (desain original):
@@ -36,24 +37,117 @@ const blobTex = (() => {
   }
 })()
 
-export function Blob({ size = 0.75 }: { size?: number }) {
-  return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]} renderOrder={-1}>
-      <planeGeometry args={[size, size]} />
-      <meshBasicMaterial map={blobTex()} transparent depthWrite={false} />
-    </mesh>
+// Grafik-ringan: bayangan kontak BERARAH (desa). Tokoh & kucing tidak lagi digambar ke peta bayangan (peta itu
+// kini di-cache, lihat Stage Sun); gantinya satu kartu tanah: inti pekat di kaki + ekor lembut yang jatuh ke arah
+// berlawanan matahari, memanjang saat senja, memudar saat malam/berawan. Tetap 1 draw call, tanpa shader baru.
+const dirTex = (() => {
+  let t: THREE.CanvasTexture | null = null
+  return () => {
+    if (t) return t
+    const c = document.createElement('canvas')
+    c.width = 64
+    c.height = 128
+    const x = c.getContext('2d')!
+    const col = (a: number) => `rgba(42,30,52,${a})`
+    // ekor: elips memanjang ke atas kanvas (= arah jatuh bayangan), tepi lembut
+    x.save()
+    x.translate(32, 66)
+    x.scale(1, 1.95)
+    const g = x.createRadialGradient(0, 0, 2, 0, 0, 29)
+    g.addColorStop(0, col(0.34))
+    g.addColorStop(0.6, col(0.22))
+    g.addColorStop(1, col(0))
+    x.fillStyle = g
+    x.fillRect(-32, -34, 64, 68)
+    x.restore()
+    // inti kontak di kaki (bawah kanvas)
+    const k = x.createRadialGradient(32, 96, 1, 32, 96, 24)
+    k.addColorStop(0, col(0.5))
+    k.addColorStop(0.5, col(0.3))
+    k.addColorStop(1, col(0))
+    x.fillStyle = k
+    x.fillRect(0, 64, 64, 64)
+    t = new THREE.CanvasTexture(c)
+    return t
+  }
+})()
+// kaki ada di v=0.25 kartu → geser supaya titik asal = kaki
+const dirGeo = (() => {
+  let g: THREE.PlaneGeometry | null = null
+  return () => g ?? (g = new THREE.PlaneGeometry(1, 1).translate(0, 0.25, 0) as THREE.PlaneGeometry)
+})()
+const blobQ = new THREE.Quaternion()
+const blobE = new THREE.Euler()
+const blobD = new THREE.Vector3()
+
+/** `h` = tinggi badan (m, sebelum skala induk) untuk panjang bayangan berarah */
+export function Blob({ size = 0.75, h = 1 }: { size?: number; h?: number }) {
+  const ref = useRef<THREE.Mesh>(null)
+  const round = useMemo(() => new THREE.PlaneGeometry(size, size), [size])
+  const roundMat = useMemo(() => new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false }), [])
+  const dirMat = useMemo(() => new THREE.MeshBasicMaterial({ map: dirTex(), transparent: true, depthWrite: false }), [])
+  useEffect(
+    () => () => {
+      round.dispose()
+      roundMat.dispose()
+      dirMat.dispose()
+    },
+    [round, roundMat, dirMat],
   )
+  // induk kartu ini (tokoh/kucing) keluar dari peta bayangan cache di desa
+  useEffect(() => {
+    const p = ref.current?.parent
+    if (!p) return
+    DYN_CASTERS.add(p)
+    return () => void DYN_CASTERS.delete(p)
+  }, [])
+  useFrame(() => {
+    const m = ref.current
+    if (!m) return
+    if (!sunShadow.on) {
+      if (m.geometry !== round) {
+        m.geometry = round
+        m.material = roundMat
+        m.rotation.set(-Math.PI / 2, 0, 0)
+        m.scale.set(1, 1, 1)
+      }
+      return
+    }
+    if (m.geometry === round) {
+      m.geometry = dirGeo()
+      m.material = dirMat
+    }
+    // arah dunia → ruang induk (tokoh berputar; kartu tetap jatuh ke arah yang sama di tanah)
+    m.parent!.getWorldQuaternion(blobQ)
+    blobE.setFromQuaternion(blobQ, 'YXZ')
+    blobD.set(sunShadow.x, 0, sunShadow.z).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -blobE.y)
+    m.rotation.set(-Math.PI / 2, 0, Math.atan2(-blobD.x, -blobD.z))
+    // panjang: inti selebar `size`; ekor bertambah sesuai tinggi tokoh × panjang bayangan matahari
+    const L = size * 1.25 + h * sunShadow.len * 0.9
+    m.scale.set(size * 1.05, L, 1)
+    dirMat.opacity = 0.45 + 0.55 * sunShadow.k
+  })
+  return <mesh ref={ref} geometry={round} material={roundMat} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]} renderOrder={-1} />
 }
 
-// garis tepi boneka: verteks didorong sepanjang normal (tebal sama di semua bentuk), cokelat tua lembut
+// garis tepi kucing. Grafik-ringan ("outline konsisten"): dulu hull didorong 0.011 tetap → dari dekat kucing
+// bergaris ±2x lebih tebal dari tokoh, dari jauh garisnya hilang. Kini aturan tokoh (dollInk): ±1,6 px layar
+// di jarak berapa pun, dibagi skala objek (kucing diskalakan CAT_SCALE). Program menggantikan 'dollInk' lama →
+// jumlah shader tetap.
 let outlineMat: THREE.MeshBasicMaterial | null = null
 export function outline() {
   if (outlineMat) return outlineMat
   const m = new THREE.MeshBasicMaterial({ color: '#3d231c', side: THREE.BackSide })
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = vec3( position ) + normalize( normal ) * 0.011;')
+    sh.uniforms.uInkK = INK_K
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uInkK;').replace(
+      '#include <begin_vertex>',
+      `float inkS = length( modelMatrix[ 0 ].xyz );
+	float inkD = distance( cameraPosition, ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz );
+	vec3 transformed = vec3( position ) + normalize( normal ) * clamp( inkD * uInkK / inkS, 0.0026, 0.012 );`,
+    )
   }
-  m.customProgramCacheKey = () => 'dollInk'
+  m.customProgramCacheKey = () => 'catInk2'
   outlineMat = m
   return m
 }
@@ -61,7 +155,7 @@ export function outline() {
 // Fase 2 (A1): garis tepi tokoh TIPIS & STABIL DI LAYAR. Hull lama didorong 0.011 m tetap: dari dekat jadi
 // tebal (±6 px di close-up), dari jauh hilang. Sekarang tebal hull = jarak kamera × INK_K, jadi ±1,6 px
 // layar di jarak berapa pun (dibatasi supaya tidak lenyap/menebal di kasus ekstrem). INK_K diisi tiap frame
-// dari fov & tinggi kanvas (lihat useFrame Chibi). Kucing masih memakai outline() lama sampai disetujui.
+// dari fov & tinggi kanvas (lihat useFrame Chibi). Kucing kini memakai aturan yang sama (outline()).
 export const INK_K = { value: 0.0014 }
 const INK_PX = 1.6
 let dollInkMat: THREE.MeshBasicMaterial | null = null
@@ -195,7 +289,7 @@ function deform(g: THREE.BufferGeometry, fn: (v: THREE.Vector3) => void) {
 const dirOn = (az: number, th: number) => new THREE.Vector3(Math.sin(th) * Math.sin(az), Math.cos(th), Math.sin(th) * Math.cos(az))
 
 // gumpalan rambut: tetes air pipih yang "tumbuh" dari kulit kepala lalu menjuntai mengikuti lengkung kepala
-const clumpHi = new THREE.SphereGeometry(1, 18, 16)
+const clumpHi = new THREE.SphereGeometry(1, 14, 12) // grafik-ringan: dulu 18x16 (−42% segitiga)
 const clumpLo = new THREE.SphereGeometry(1, 11, 9)
 let clumpBase = clumpHi
 function clump(az: number, th: number, len: number, wid: number, thick: number, out = 0.06, twist = 0, wave = 0, tip = 0.75) {
@@ -354,7 +448,7 @@ function plan(look: Look, rig: Rig): Plan {
   // warga: geometri lebih ringan (tokoh utama tetap halus karena sering dilihat dari dekat)
   const hero = !!rig.hero
   clumpBase = hero ? clumpHi : clumpLo
-  const HS = hero ? [36, 26] : [26, 18]
+  const HS = hero ? [28, 20] : [22, 15] // grafik-ringan: dulu [36,26]/[26,18]; hull garis tepi ikut turun
   const rH = B.head * H // jari-jari kepala
   const ankle = 0.045 * H
   const legLen = B.legLen * H
@@ -380,7 +474,7 @@ function plan(look: Look, rig: Rig): Plan {
   if (look.dress && princess) {
     // gaun putri: lonceng sampai mata kaki, berlipat lembut, dua lapis tule di bawah
     const floor = hipY - ankle * 0.7
-    const gown = lathe([[rW * 1.02, W0 + 0.03 * H], [rW * 1.14, W0], [rP * 1.35, -0.04 * H], [rP * 1.75, -floor * 0.55], [rP * 2.05, -floor + 0.03 * H], [rP * 2.1, -floor]], LITE ? 40 : 70, false, false, 3)
+    const gown = lathe([[rW * 1.02, W0 + 0.03 * H], [rW * 1.14, W0], [rP * 1.35, -0.04 * H], [rP * 1.75, -floor * 0.55], [rP * 2.05, -floor + 0.03 * H], [rP * 2.1, -floor]], LITE ? 40 : 56, false, false, 3)
     // lipatan kain dipakai bersama oleh rok & rendanya, jadi renda tidak pernah menembus lipatan
     const fold = (v: THREE.Vector3) => {
       const t = THREE.MathUtils.clamp(-v.y / floor, 0, 1.05)
@@ -505,9 +599,9 @@ function plan(look: Look, rig: Rig): Plan {
     hair.push({ g: toHead(deform(new THREE.SphereGeometry(1.03, 24, 8, 0, Math.PI * 2, 0, 1.15), hs)), m: 'hair' })
   } else if (style !== 'chef' && style !== 'hijab') {
     // tudung dasar: ubun-ubun sampai dahi, dan bagian belakang sampai tengkuk
-    const capTop = deform(new THREE.SphereGeometry(1.06, 40, 18, 0, Math.PI * 2, 0, style === 'cap' ? 1.3 : 1.15), hs)
+    const capTop = deform(new THREE.SphereGeometry(1.06, 30, 14, 0, Math.PI * 2, 0, style === 'cap' ? 1.3 : 1.15), hs)
     hair.push({ g: toHead(capTop), m: 'hair', ink: true })
-    const capBack = deform(new THREE.SphereGeometry(1.05, 32, 14, Math.PI - 0.12, Math.PI + 0.24, 1.05, style === 'short' || style === 'cap' ? 0.95 : 1.25), hs)
+    const capBack = deform(new THREE.SphereGeometry(1.05, 24, 11, Math.PI - 0.12, Math.PI + 0.24, 1.05, style === 'short' || style === 'cap' ? 0.95 : 1.25), hs)
     hair.push({ g: toHead(capBack), m: 'hair', ink: true })
   }
   if (style === 'long') {
@@ -537,8 +631,8 @@ function plan(look: Look, rig: Rig): Plan {
       notch: 0.15,
       bulge: 0.03,
       thick: 0.07,
-      seg: LITE ? 4 : 6,
-      rows: LITE ? 8 : 10,
+      seg: LITE ? 4 : 5,
+      rows: LITE ? 8 : 9,
       zk: 0.95,
       pow: 1.7,
       sink: 0.15,
@@ -558,8 +652,8 @@ function plan(look: Look, rig: Rig): Plan {
       notch: 0.09,
       bulge: 0.04,
       thick: 0.09,
-      seg: 5,
-      rows: LITE ? 8 : 11,
+      seg: 4,
+      rows: LITE ? 8 : 9,
       zk: 1.0,
       pow: 2.4,
       tuck: 0.17,
@@ -873,6 +967,18 @@ const IDLES: Idle[] = ['shift', 'shift', 'stretch', 'behind', 'tiptoe', 'scratch
 
 const SEAT_HIP = 0.4 // tinggi pinggul saat duduk (kursi/sofa dikalibrasi ke sini)
 const tmpV = new THREE.Vector3()
+// frustum kamera untuk warga (dihitung sekali per frame, dipakai semua Chibi)
+const npcSphere = new THREE.Sphere()
+const npcFr = new THREE.Frustum()
+const npcM = new THREE.Matrix4()
+let npcT = -1
+function npcFrustum(cam: THREE.Camera, t: number) {
+  if (t !== npcT) {
+    npcT = t
+    npcFr.setFromProjectionMatrix(npcM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
+  }
+  return npcFr
+}
 const tmpQ = new THREE.Quaternion()
 const tmpE = new THREE.Euler()
 const JOINTS: Joint[] = ['hips', 'skirt', 'torso', 'head', 'hairBack', 'shL', 'shR', 'elL', 'elR', 'thL', 'thR', 'knL', 'knR']
@@ -986,9 +1092,12 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
     // warga jauh: garis tepi (hull, ±separuh segitiganya) < 1 px dan bayangannya di luar kotak bayangan
     if (!rig.hero && outer.current) {
       const d = outer.current.getWorldPosition(tmpV).distanceTo(camera.position)
+      // Fase 0 harian: warga di luar layar (+3 m bantalan, cukup untuk panjang bayangannya) tidak menggambar
+      // bayangan — dulu warga yang berjalan di belakang/samping kamera tetap masuk pass bayangan (±6 call, 13 rb segitiga)
+      const seen = npcFrustum(camera, t).intersectsSphere(npcSphere.set(tmpV, 3.2))
       for (const m of built.skin.meshes) {
         if ((m.material as THREE.Material).side === THREE.BackSide) m.visible = d < 13
-        else m.castShadow = d < 22
+        else m.castShadow = d < 22 && seen
       }
     }
     const J = built.J
@@ -1252,7 +1361,7 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
       scale={scale}
       userData={LIVE}
     >
-      <Blob size={0.62} />
+      <Blob size={0.62} h={pl.H} />
       <group ref={char}>
         <primitive object={built.root} />
         <group ref={handPortal}>{hold && <group position={[0, -0.12, 0.03]} rotation={[0.18, 0, 0.12]}>{hold}</group>}</group>

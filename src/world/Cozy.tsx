@@ -17,6 +17,7 @@ import { leafPuff } from './Props'
 import { toonClean } from './toon'
 import { HOOKS } from '../hooks'
 import { openCatMenu } from '../catmenu'
+import { festAdd } from '../festival'
 
 // Bagian 3D dari mekanik santai (lihat ../cozy.ts): petak umpet, motor bebas, pilihan waktu.
 
@@ -121,6 +122,7 @@ function found(cat: HideCat) {
   if (next.found.choco && next.found.cotton) {
     // ronde selesai: hadiah kecil, tanpa skor/bintang (tidak ada yang bisa "kalah")
     g.addCoins(1)
+    festAdd('umpet')
     toast(`ketemu ${name} ${HIDE_SPOTS[i][2]}! dua-duanya ketemu ♥ +1 hati bonus`, 3200)
     if (HIDE_SPOTS.every((_, k) => useGame.getState().hideSeen.includes(spotKey(k)))) earnExtra('umpet')
     setTimeout(() => useCozy.setState({ hide: null }), 1800)

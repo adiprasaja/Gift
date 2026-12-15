@@ -8,6 +8,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 /** jari-jari (m) potongan terkecil yang bayangannya masih terbaca di peta bayangan (1 texel ≈ 1,4–2,7 cm) */
 export const CAST_MIN = 0.2
+/** jari-jari lengkung tepi (m) terkecil yang masih dibuat bulat (lihat Kit.box) */
+const ROUND_MIN = 0.016
 
 export interface Place {
   x?: number
@@ -84,7 +86,9 @@ export class Kit {
   /** kotak bersudut bulat (alas di y), r = jari-jari tepi */
   box(key: string, w: number, h: number, d: number, o: Place & { r?: number; seg?: number; base?: boolean } = {}) {
     const r = Math.min(o.r ?? 0.03, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3)
-    const g = r > 0.002 ? new RoundedBoxGeometry(w, h, d, o.seg ?? 1, r) : new THREE.BoxGeometry(w, h, d)
+    // Grafik-ringan: lengkung tepi < ROUND_MIN (bilah krepyak 3,5 cm, jeruji, tiang lentera) = ±0-1 px di kamera
+    // desa (≥4 m), tapi RoundedBox tetap 108 segitiga vs 12. Kotak polos untuk potongan setipis itu.
+    const g = r >= ROUND_MIN || (r > 0.002 && o.seg) ? new RoundedBoxGeometry(w, h, d, o.seg ?? 1, r) : new THREE.BoxGeometry(w, h, d)
     if (o.base) g.translate(0, h / 2, 0)
     return this.add(key, g, o)
   }
@@ -109,8 +113,8 @@ export class Kit {
     return this.add(key, g, o)
   }
   /** bentuk 2D diekstrusi (jendela lengkung, hati, dsb.) di bidang xy, tebal t */
-  shape(key: string, s: THREE.Shape, t: number, o: Place & { bevel?: number } = {}) {
-    const g = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: !!o.bevel, bevelSize: o.bevel ?? 0, bevelThickness: o.bevel ?? 0, bevelSegments: 2, curveSegments: 12 })
+  shape(key: string, s: THREE.Shape, t: number, o: Place & { bevel?: number; curve?: number } = {}) {
+    const g = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: !!o.bevel, bevelSize: o.bevel ?? 0, bevelThickness: o.bevel ?? 0, bevelSegments: 2, curveSegments: o.curve ?? 12 })
     g.translate(0, 0, -t / 2)
     return this.add(key, g, o)
   }

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { progress, streakNow } from '../daily'
-import { angler, FISH, fishKinds, fishOdds, RARITY, rollFish, SPECIES, spOf, type Sp, type SpId } from '../fishdata'
+import { playDays, progress } from '../daily'
+import { angler, FISH, fishKinds, fishOdds, fishSpot, RARITY, rollFish, SPECIES, spOf, type Sp, type SpId } from '../fishdata'
 import { earn, earnExtra } from '../stickers'
 import { setIntensity, snd } from '../audio'
 import { useGame } from '../store'
 import { gameNow } from '../settings'
 import { FishIcon } from '../ui/FishIcon'
 import { drawFish } from './fishArt'
+import { festAdd } from '../festival'
 
 // Mancing bareng Kakek Laut.
 //  1. tahan → meteran tenaga naik-turun, lepas → kail terlempar (makin jauh, ikannya makin besar)
@@ -31,10 +32,10 @@ function saveCatch(id: SpId, cm: number) {
   useGame.setState({ fishBook: { ...b, [id]: Math.max(b[id] ?? 0, cm) } })
   return isNew
 }
-// peluang ikan jarang & langka: streak misi + rata-rata bond kedua kucing
+// peluang ikan jarang & langka: hari main (maks 7, tidak pernah turun) + rata-rata bond kedua kucing
 function odds() {
   const g = useGame.getState()
-  return fishOdds(streakNow(g.daily), (g.bond.choco + g.bond.cotton) / 2)
+  return fishOdds(playDays(g.daily), (g.bond.choco + g.bond.cotton) / 2)
 }
 
 interface Fish {
@@ -81,7 +82,8 @@ function place(id: SpId): Fish {
   return { sp, x: rnd(...sp.zone), y, ty: y, vx: id === 'bot' ? 0 : (Math.random() < 0.5 ? -1 : 1) * rnd(8, 18), flee: 0, puff: 0 }
 }
 // mancing bebas: sepuluh ikan diundi menurut rarity + satu sepatu bot
-const spawnFree = (): Fish[] => [...Array.from({ length: 10 }, () => place(rollFish(odds()))), place('bot')]
+// (Fase 4: di Kolam Cemara yang diundi ikan air tawar)
+const spawnFree = (): Fish[] => [...Array.from({ length: 10 }, () => place(rollFish(odds(), Math.random, fishSpot.at))), place('bot')]
 // cerita Si Emas: isi lautnya tetap
 function spawnStory(): Fish[] {
   const plan: [SpId, number][] = [
@@ -133,9 +135,10 @@ function drawScene(c: CanvasRenderingContext2D, s: State, clock: number) {
   c.fill()
   // air: makin dalam makin gelap
   const sea = c.createLinearGradient(0, WY, 0, H)
-  sea.addColorStop(0, '#6fd0e6')
-  sea.addColorStop(0.5, '#3e9cc4')
-  sea.addColorStop(1, '#2a6c9c')
+  const pond = fishSpot.at === 'kolam' // Fase 4: air kolam lebih hijau
+  sea.addColorStop(0, pond ? '#8ad3b4' : '#6fd0e6')
+  sea.addColorStop(0.5, pond ? '#4f9e86' : '#3e9cc4')
+  sea.addColorStop(1, pond ? '#2f6a5c' : '#2a6c9c')
   c.fillStyle = sea
   c.fillRect(0, WY, W, H - WY)
   // sinar matahari menembus air
@@ -403,7 +406,7 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
       // satu ikan berenang pergi, satu datang: isi laut selalu berubah tiap lemparan
       const i = s.fish.findIndex((f) => f.sp.id !== 'bot')
       s.fish.splice(i, 1)
-      s.fish.push(place(rollFish(odds())))
+      s.fish.push(place(rollFish(odds(), Math.random, fishSpot.at)))
     }
     go('aim')
   }
@@ -567,6 +570,7 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
         } else if (s.d <= 0) {
           const cm = Math.round(rnd(...sp.cm))
           const isNew = saveCatch(sp.id, cm)
+          if (!story && sp.id !== 'bot') festAdd('ikan')
           s.last = { sp, cm, isNew }
           s.fish = s.fish.filter((f) => f !== h)
           s.hunter = null
@@ -807,7 +811,7 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
       />
       {mode === 'intro' && (
         <div className="fish-card">
-          <b>Mancing bareng Kakek</b>
+          <b>{fishSpot.at === 'kolam' ? 'Mancing di Kolam Cemara' : 'Mancing bareng Kakek'}</b>
           <ol className="fish-steps">
             <li>
               <b>tahan</b> lalu <b>lepas</b> untuk melempar. makin jauh, ikannya makin besar
@@ -877,7 +881,7 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
           </div>
           {!story && (
             <p className="fish-luck">
-              peluang hari ini: jarang {Math.round(luck.jarang * 100)}% · langka {Math.round(luck.langka * 100)}% (naik dari streak misi & bond kucing)
+              peluang hari ini: jarang {Math.round(luck.jarang * 100)}% · langka {Math.round(luck.langka * 100)}% (naik dari hari main & bond kucing)
             </p>
           )}
           <div className="fish-bookgrid">

@@ -19,9 +19,10 @@ export interface DailyState {
   beat: number // skor arcade yang harus dikalahkan hari ini (skor terbaik di hari main sebelumnya)
   chest: boolean // hadiah 3/3 sudah diambil
   seen: boolean // panel misi sudah dibuka hari ini
-  streak: number
-  best: number
-  lastDate: string // hari terakhir yang masuk hitungan streak
+  streak: number // (lama, tidak dipakai lagi) streak berturut-turut — tetap disimpan supaya simpanan lama valid
+  best: number // (lama) streak terbaik — jadi nilai awal `days` saat migrasi (store.ts)
+  lastDate: string // hari main terakhir yang tercatat
+  days: number // HARI MAIN: kumulatif, hanya bertambah, tidak pernah reset karena absen
 }
 
 type G = ReturnType<typeof useGame.getState>
@@ -54,8 +55,9 @@ export const missionsFor = (date: string, g: G) =>
     .filter((id) => MISSIONS[id].open(g))
     .slice(0, 3)
 
-// streak yang masih berlaku: hari terakhir = hari ini atau kemarin
-export const streakNow = (d: DailyState, today = dayKey()) => (dayDiff(d.lastDate, today) <= 1 ? d.streak : 0)
+// Hari main (pengganti streak berturut-turut, rencana C6): berapa tanggal berbeda pemain pernah menyelesaikan
+// misi / panen / berjualan. Hanya bertambah — absen sehari, seminggu, atau setahun tidak mengurangi apa pun.
+export const playDays = (d: DailyState) => d.days ?? 0
 
 // Dipanggil saat masuk, tiap beberapa detik, saat tab kembali aktif, dan sebelum tiap kemajuan dicatat.
 export function ensureDaily() {
@@ -64,7 +66,7 @@ export function ensureDaily() {
   const today = dayKey()
   if (d.date !== today) {
     const a = g.arcade.tangkap
-    useGame.setState({ daily: { ...DAILY0, date: today, ids: missionsFor(today, g), beat: a ? (a.day === today ? a.prev : a.dayBest) : 0, streak: streakNow(d, today), best: d.best, lastDate: d.lastDate } })
+    useGame.setState({ daily: { ...DAILY0, date: today, ids: missionsFor(today, g), beat: a ? (a.day === today ? a.prev : a.dayBest) : 0, streak: d.streak, best: d.best, lastDate: d.lastDate, days: playDays(d) } })
     return
   }
   // cerita diulang dari awal di tengah hari: misi yang jadi terkunci diganti
@@ -122,30 +124,36 @@ export function progress(id: MissionId, n = 1) {
     return
   }
   const done = [...d.done, id]
-  // streak naik sekali per hari, saat misi pertama hari itu selesai.
-  // Jam perangkat dimundurkan (selisih negatif): streak dibiarkan, tidak naik dan tidak putus.
-  const gap = dayDiff(d.lastDate, d.date)
-  const up = gap > 0
-  const streak = up ? (gap === 1 ? d.streak : 0) + 1 : d.streak
   const chest = done.length >= 3
-  useGame.setState({ daily: { ...d, prog, done, chest, streak, best: Math.max(d.best, streak), lastDate: up ? d.date : d.lastDate } })
+  useGame.setState({ daily: { ...d, prog, done, chest } })
   const got = give(d.date, id)
   showBanner(missionName(id, d), `hadiah: ${got}`, MISSIONS[id].glyph, 'misi selesai!')
   snd.sticker()
-  if (up) streakGift(streak)
+  markPlayDay()
   if (chest) showBanner('3 dari 3 misi beres', `hadiah harian: ${giveSticker('langka', 3, `peti-${d.date}`)}`, '🎁', 'hadiah spesial!')
 }
 
-// Hari ke-30: stiker emas besar (sekali). Tiap kelipatan 7: stiker emas, atau hati bonus kalau sudah punya.
-function streakGift(streak: number) {
-  if (streak >= 30 && earnExtra('emas30', true)) showBanner('Stiker Emas 30 Hari', `streak ${streak} hari, hebat!`, '👑', 'streak!')
-  else if (streak % 7 === 0) {
-    if (earnExtra('emas7', true)) showBanner('Stiker Emas 7 Hari', `streak ${streak} hari, hebat!`, '🏅', 'streak!')
+// Catat hari ini sebagai hari main (sekali per tanggal). Dipanggil saat misi selesai, panen, atau berjualan di lapak.
+// Jam perangkat dimundurkan (selisih negatif): tidak dihitung, dan tidak ada yang berkurang.
+export function markPlayDay() {
+  ensureDaily()
+  const d = useGame.getState().daily
+  if (!(dayDiff(d.lastDate, d.date) > 0)) return
+  const days = playDays(d) + 1
+  useGame.setState({ daily: { ...d, days, lastDate: d.date } })
+  dayGift(days)
+}
+
+// Hari main ke-30: stiker emas besar (sekali). Tiap kelipatan 7: stiker emas, atau hati bonus kalau sudah punya.
+function dayGift(days: number) {
+  if (days >= 30 && earnExtra('emas30', true)) showBanner('Stiker Emas 30 Hari', `hari ke-${days} di desa, makasih sudah sering mampir!`, '👑', 'hari main')
+  else if (days % 7 === 0) {
+    if (earnExtra('emas7', true)) showBanner('Stiker Emas 7 Hari', `hari ke-${days} di desa`, '🏅', 'hari main')
     else {
       useGame.getState().addCoins(5)
-      showBanner(`Streak ${streak} hari`, 'hadiah: 5 hati bonus', '🔥', 'streak!')
+      showBanner(`Hari ke-${days} di desa`, 'hadiah: 5 hati bonus', '🌼', 'hari main')
     }
-  } else if (streak > 1) showBanner(`${streak} hari berturut-turut`, `${7 - (streak % 7)} hari lagi ada hadiah emas`, '🔥', 'streak!')
+  } else if (days > 1) showBanner(`Hari ke-${days} di desa`, `${7 - (days % 7)} hari main lagi ada hadiah emas · tidak harus berturut-turut`, '🌼', 'hari main')
 }
 
 // Misi 'hati' saat 8 hati cerita sudah habis: satu hati harian muncul di salah satu tempatnya.

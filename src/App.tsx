@@ -28,8 +28,14 @@ import { chapter, finishBakery, finishFishing, finishOrder, interact, spotLabel,
 import { HEARTS, TOYS, toysGot } from './world/layout'
 import Florist from './apps/Florist'
 import Fishing from './apps/Fishing'
+import { fishSpot } from './fishdata'
+import Kite from './apps/Kite'
+import FestivalGames from './apps/FestivalGames'
+import { useFest } from './festival'
+import { FestivalHud, FestivalChip } from './ui/Fase4Hud'
 import Bakery from './apps/Bakery'
 import { EndlessHud, useEndlessClock } from './ui/EndlessHud'
+import { KabarTrigger, useKabar } from './ui/HarianHud'
 import { openJournal } from './ui/journalTab'
 import SolvedCard from './ui/SolvedCard'
 import CatMenu from './ui/CatMenu'
@@ -55,6 +61,10 @@ const Stage = lazy(() => import('./world/Stage'))
 // pengukur performa: hanya dengan `?perf` di URL, dan baru diunduh saat itu
 const PERF = new URLSearchParams(location.search).has('perf')
 const PerfPanel = lazy(() => import('./ui/PerfPanel'))
+// dunia harian Fase 1: panel kebun/lapak/kabar dimuat malas (bundle awal tidak bertambah)
+const KebunPanel = lazy(() => import('./apps/Harian').then((m) => ({ default: m.KebunPanel })))
+const LapakPanel = lazy(() => import('./apps/Harian').then((m) => ({ default: m.LapakPanel })))
+const KabarCard = lazy(() => import('./apps/Harian').then((m) => ({ default: m.KabarCard })))
 const EASE = [0.22, 1, 0.36, 1] as const
 const PUZZLE = { ticket: Ticket, prambanan: Stars, cake: Cipher, route: Route }
 
@@ -669,9 +679,16 @@ function Overlays() {
         </RetroWindow>
       )}
       {overlay === 'fishing' && (
-        <RetroWindow key="fishing" title="Mancing · Kakek Laut" onClose={close} className="app-fishing">
-          <Fishing story={!useGame.getState().reels.includes('laut')} onDone={finishFishing} />
-        </RetroWindow>
+        fishSpot.at === 'kolam' ? (
+          // Fase 4: Kolam Cemara — selalu mancing bebas, tidak pernah menyentuh cerita Si Emas
+          <RetroWindow key="fishing-kolam" title="Mancing · Kolam Cemara" onClose={close} className="app-fishing">
+            <Fishing story={false} onDone={close} />
+          </RetroWindow>
+        ) : (
+          <RetroWindow key="fishing" title="Mancing · Kakek Laut" onClose={close} className="app-fishing">
+            <Fishing story={!useGame.getState().reels.includes('laut')} onDone={finishFishing} />
+          </RetroWindow>
+        )
       )}
       {overlay === 'bakery' && (
         <RetroWindow key="bakery" title="Dapur Pak Roti" onClose={close} className="app-bakery">
@@ -683,9 +700,40 @@ function Overlays() {
           <Journal now={questText({ ...useGame.getState(), phase: useGame.getState().phase === 'interior' ? 'interior' : 'world' })} />
         </RetroWindow>
       )}
+      {overlay === 'kite' && (
+        <RetroWindow key="kite" title="Layang-layang · Dek Bintang" onClose={close} className="app-fishing">
+          <Kite onClose={close} />
+        </RetroWindow>
+      )}
+      {overlay === 'festival' && (
+        <RetroWindow key="festival" title="Festival Lentera" onClose={close} tone="night" className="app-festival">
+          <FestivalGames game={useFest.getState().game ?? 'motif'} onClose={close} />
+        </RetroWindow>
+      )}
       {overlay === 'photobooth' && (
         <RetroWindow key="booth" title="Photobooth" onClose={close} className="app-booth">
           <Photobooth />
+        </RetroWindow>
+      )}
+      {overlay === 'kebun' && (
+        <RetroWindow key="kebun" title="Kebun · Bukit Kincir" onClose={close} className="app-harian">
+          <Suspense fallback={null}>
+            <KebunPanel onClose={close} />
+          </Suspense>
+        </RetroWindow>
+      )}
+      {overlay === 'lapak' && (
+        <RetroWindow key="lapak" title="Lapak Bunga" onClose={close} className="app-harian">
+          <Suspense fallback={null}>
+            <LapakPanel onClose={close} />
+          </Suspense>
+        </RetroWindow>
+      )}
+      {overlay === 'kabar' && useKabar.getState().news && (
+        <RetroWindow key="kabar" title="Kabar Desa hari ini" className="app-kabar">
+          <Suspense fallback={null}>
+            <KabarCard news={useKabar.getState().news!} onClose={close} />
+          </Suspense>
         </RetroWindow>
       )}
     </AnimatePresence>
@@ -788,6 +836,8 @@ export default function App() {
       {phase === 'world' && !overlay && <HideHud />}
       {phase === 'world' && !overlay && <TodPicker />}
       {phase === 'world' && !overlay && <RideChip />}
+      {phase === 'world' && !overlay && <FestivalHud />}
+      {phase === 'world' && !overlay && <FestivalChip />}
       {phase === 'world' && !overlay && <DeliveryOffer />}
       {phase === 'world' && !overlay && <DeliveryChip />}
       {hasWebGL && <PhotoHud />}
@@ -840,6 +890,7 @@ export default function App() {
       {hasWebGL && <CameraButton />}
       {phase === 'world' && <ErrandChip />}
       {phase === 'world' && !overlay && !finale && <EndlessHud />}
+      {phase === 'world' && <KabarTrigger />}
       <ItemBanner />
       {(phase === 'world' || phase === 'interior') && !overlay && !finale && <CatMenu />}
       {(phase === 'world' || phase === 'interior') && <Dialog />}

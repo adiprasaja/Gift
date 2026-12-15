@@ -1,10 +1,11 @@
 import { useFrame } from '@react-three/fiber'
 import { useMemo } from 'react'
 import * as THREE from 'three'
-import { BEDS, keepClear, LAYOUT, nav, onPath } from './nav'
+import { BEDS, inCemaraPath, keepClear, LAYOUT, nav, onPath } from './nav'
 import { islandRadius, rng, type IslandSpec } from './Terrain'
 import { daytime, mix3 } from './daytime'
 import { grassQuality } from './grassQuality'
+import { useCull } from './cull'
 import { LITE, TOUCH } from './quality'
 import { shadowSize } from './tier'
 import { INK_NONE } from './toon'
@@ -191,13 +192,16 @@ export type GrassArea = { spec?: IslandSpec; box?: { x0: number; x1: number; z0:
 
 function blocked(x: number, z: number) {
   const L = LAYOUT.village
-  if (onPath(x, z, 0.1) || keepClear(x, z, -0.3)) return true
+  if (onPath(x, z, 0.1) || inCemaraPath(x, z, 0.1) || keepClear(x, z, -0.3)) return true
   if (BEDS.some(([bx, bz, w, l]) => Math.abs(x - bx) < w / 2 + 0.1 && Math.abs(z - bz) < l / 2 + 0.1)) return true
   if (L.boxes.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)) return true
   return L.circles.some((c) => c.r > 0.3 && Math.hypot(x - c.x, z - c.z) < c.r * 0.9)
 }
 
-const CHUNK = 8
+// Fase 0 harian: 8 → 12 m. Culling per-instance (cull.ts) tetap membuang rumpun di luar layar di dalam tiap petak,
+// jadi segitiga hampir sama, tapi petak yang tampil (= draw call rumput) berkurang ±40%.
+const CHUNK = 12
+const ONE = true // grafik-ringan: satu mesh per padang (lihat Meadow)
 export function Meadow({ areas }: { areas: GrassArea[] }) {
   const chunks = useMemo(() => {
     const cells = new Map<string, THREE.Matrix4[]>()
@@ -230,7 +234,9 @@ export function Meadow({ areas }: { areas: GrassArea[] }) {
         e.set(0, r() * Math.PI * 2, 0)
         q.setFromEuler(e)
         m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * (0.85 + r() * 0.4), s))
-        const key = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`
+        // Grafik-ringan: satu InstancedMesh per padang (dulu petak 12 m = 9 call di desa tengah). Culling
+        // per-instance (useCull) sudah membuang rumpun di luar layar/lewat uFar, jadi segitiganya sama persis.
+        const key = ONE ? 'all' : `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`
         let list = cells.get(key)
         if (!list) cells.set(key, (list = []))
         list.push(m.clone())
@@ -242,18 +248,27 @@ export function Meadow({ areas }: { areas: GrassArea[] }) {
       list.forEach((mm, i) => mesh.setMatrixAt(i, mm))
       mesh.computeBoundingSphere()
       mesh.name = 'grass-' + key
-      const [cx, cz] = key.split(',').map((v) => (+v + 0.5) * CHUNK)
+      const [cx, cz] = ONE ? [0, 0] : key.split(',').map((v) => (+v + 0.5) * CHUNK)
       return { mesh, cx, cz }
     })
   }, [areas])
+  // Fase 4 (perf malam): di dalam petak yang tampil, rumpun di luar layar atau lewat uFar (shader sudah
+  // menyusutkannya jadi nol) juga tidak dikirim — culling per-instance yang sama dengan pohon (cull.ts).
+  // Rumput tidak membuat bayangan, jadi bantalan cukup 1 m (goyangan angin/dorongan pemain).
+  const refs = useMemo(() => chunks.map((c) => ({ current: c.mesh })), [chunks])
+  useCull(refs, chunks, { pad: 1, far: grassQuality.far + 0.5, fase4: true })
   // petak yang seluruhnya di luar jarak pudar tidak dikirim ke GPU. Jaraknya persis uFar milik shader (helai di
   // sana sudah menyusut habis), jadi tidak ada petak yang muncul mendadak.
   useFrame(({ camera }) => {
     const { x, z } = camera.position
     for (const c of chunks) {
+      if (ONE) {
+        c.mesh.visible = c.mesh.count > 0
+        continue
+      }
       const dx = Math.max(0, Math.abs(x - c.cx) - CHUNK / 2)
       const dz = Math.max(0, Math.abs(z - c.cz) - CHUNK / 2)
-      c.mesh.visible = dx * dx + dz * dz < grassQuality.far * grassQuality.far
+      c.mesh.visible = dx * dx + dz * dz < grassQuality.far * grassQuality.far && c.mesh.count > 0
     }
   })
   return (

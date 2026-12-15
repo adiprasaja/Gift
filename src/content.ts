@@ -173,7 +173,11 @@ export interface Rig {
   princess?: boolean // tokoh utama: wajah cantik bermata besar, kulit berbayang lembut, gaun panjang
 }
 // Palet kalem ala film animasi: warna kain sedikit pudar, kulit hangat, rambut pekat.
-export const LOOKS: Record<'her' | 'me' | 'melati' | 'roti' | 'laut' | 'bintang' | 'pos', Look> = {
+export const LOOKS: Record<'her' | 'me' | 'melati' | 'roti' | 'laut' | 'bintang' | 'pos' | 'rimba' | 'sekar', Look> = {
+  // Dunia harian Fase 1: Mbak Sekar, petani Bukit Kincir (warga baru, bukan tokoh cerita)
+  sekar: { skin: '#e2b08a', hair: '#3a261c', hairStyle: 'long', top: '#e9a15a', bottom: '#7a8f5a', shoes: '#5a4232', acc: ['apron'], accent: '#f3e3c9', rig: { height: 1.36, build: 'girl', eyes: 0.95, blush: 0.55, smiley: true } },
+  // Fase 4: Kak Rimba, penjaga mercusuar Pulau Cemara (warga baru, bukan tokoh cerita)
+  rimba: { skin: '#dcae86', hair: '#4a3324', hairStyle: 'cap', top: '#5f8f6a', bottom: '#6b5a48', shoes: '#4a3a30', acc: ['scarf', 'bag'], accent: '#e9b949', rig: { height: 1.4, build: 'boy', eyes: 0.9, brow: 'soft', blush: 0.4, smiley: true } },
   pos: { skin: '#d9a47c', hair: '#3a2a20', hairStyle: 'short', top: '#c8664f', bottom: '#3f4560', shoes: '#3a2f2c', acc: ['bag'], accent: '#8a5a36', rig: { height: 1.42, build: 'boy', eyes: 0.85, brow: 'bushy', blush: 0.2 } },
   bintang: { skin: '#e3ae88', hair: '#2a1d17', hairStyle: 'short', top: '#f2b05a', bottom: '#4a78a0', shoes: '#d9574f', acc: ['scarf'], accent: '#5fa36f', rig: { height: 1.06, build: 'kid', eyes: 1.1, blush: 0.8, shorts: true } },
   roti: { skin: '#e9bd98', hair: '#5a3a28', hairStyle: 'chef', top: '#fbf5ea', bottom: '#b9825a', shoes: '#6b4a3a', acc: ['apron'], accent: '#f3e3c9', rig: { height: 1.44, build: 'stout', eyes: 0.85, brow: 'bushy', blush: 0.6, smiley: true, beard: 'mustache' } },
@@ -261,7 +265,7 @@ export const CHAPTERS = [
 ] as const
 export type ChapterId = (typeof CHAPTERS)[number]['id']
 
-export type Speaker = 'melati' | 'oyen' | 'mochi' | 'me' | 'note' | 'secret' | 'tag' | 'roti' | 'laut' | 'bintang' | 'narrator'
+export type Speaker = 'melati' | 'oyen' | 'mochi' | 'me' | 'note' | 'secret' | 'tag' | 'roti' | 'laut' | 'bintang' | 'rimba' | 'sekar' | 'narrator'
 export const SPEAKERS: Record<Speaker, { name: string; color: string }> = {
   melati: { name: 'Bu Melati', color: '#5c8f5b' },
   oyen: { name: 'Choco', color: '#e08a2e' },
@@ -273,6 +277,8 @@ export const SPEAKERS: Record<Speaker, { name: string; color: string }> = {
   roti: { name: 'Pak Roti', color: '#c9875a' },
   laut: { name: 'Kakek Laut', color: '#4f7fa8' },
   bintang: { name: 'Dek Bintang', color: '#e0703f' },
+  rimba: { name: 'Kak Rimba', color: '#4f8a5f' },
+  sekar: { name: 'Mbak Sekar', color: '#c9782f' },
   narrator: { name: '', color: '#6d5a7a' },
 }
 export type Line = [Speaker, string]

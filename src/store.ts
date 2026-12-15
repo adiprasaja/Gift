@@ -23,7 +23,7 @@ export type Phase =
   | 'end'
 
 // Jendela yang bisa dibuka di atas dunia atau rumah tanpa pindah fase.
-export type Overlay = 'letter' | 'wish' | 'arcade' | 'photobooth' | 'florist' | 'journal' | 'fishing' | 'bakery' | null
+export type Overlay = 'letter' | 'wish' | 'arcade' | 'photobooth' | 'florist' | 'journal' | 'fishing' | 'bakery' | 'kite' | 'festival' | 'kebun' | 'lapak' | 'kabar' | null
 // tiga gulungan film proyektor yang tercecer di desa
 export type ReelId = 'roti' | 'laut' | 'cotton'
 // kue yang dihias di dapur Pak Roti, nanti muncul di meja ruang nonton
@@ -63,7 +63,7 @@ export interface ArcadeRec {
   prev: number // skor terbaik di hari main sebelumnya ("skor kemarin")
 }
 export const ARC0: ArcadeRec = { best: 0, last: 0, combo: 0, level: 0, plays: 0, day: '', dayBest: 0, prev: 0 }
-export const DAILY0: DailyState = { date: '', ids: [], prog: {}, done: [], beat: 0, chest: false, seen: false, streak: 0, best: 0, lastDate: '' }
+export const DAILY0: DailyState = { date: '', ids: [], prog: {}, done: [], beat: 0, chest: false, seen: false, streak: 0, best: 0, lastDate: '', days: 0 }
 export const ORDERS0: Orders = { seed: '', total: 0, roti: null, melati: null, taken: null }
 // rekor versi lama disimpan di kunci localStorage sendiri
 function legacyArcade(): ArcadeRec {
@@ -86,6 +86,69 @@ export interface PhotoSave {
   got: number // jumlah permintaan foto yang pernah dipenuhi
 }
 export const PHOTO0: PhotoSave = { fav: null, done: [], n: 0, got: 0 }
+// --- Fase 4 (lihat festival.ts, apps/Kite.tsx, world/Cemara.tsx)
+export interface FestSave {
+  fill: number // lentera desa yang sudah menyala (0..FEST_NEED); tidak pernah berkurang kecuali dipakai festival
+  held: string[] // minggu (YYYY-Www) yang sudah ada festivalnya
+  n: number // jumlah festival yang pernah diadakan (penentu stiker & kalimat bergilir)
+}
+export const FEST0: FestSave = { fill: 0, held: [], n: 0 }
+export interface KiteSave {
+  total: number // hati kertas yang pernah dikumpulkan (membuka motif)
+  best: number // terbanyak dalam satu terbang
+  day: string
+  dayCoins: number // hati bonus dari layangan hari ini (maks 3)
+  motif: string
+  plays: number
+}
+export const KITE0: KiteSave = { total: 0, best: 0, day: '', dayCoins: 0, motif: 'klasik', plays: 0 }
+export interface IsleSave {
+  bugs: string[] // serangga yang pernah diamati: capung, kupu, kunang
+  rimba: number // berapa kali menyapa Kak Rimba (kalimat bergilir)
+  sat: number // berapa kali duduk di bangku bukit
+}
+export const ISLE0: IsleSave = { bugs: [], rimba: 0, sat: 0 }
+// --- Dunia harian Fase 1 (lihat lapak.ts): kebun Bukit Kincir + Lapak Bunga. TERPISAH dari bouquet/cake cerita.
+export type SeedId = 'mawar' | 'tulip' | 'melati' | 'matahari' | 'lavender'
+export interface Plot {
+  s: SeedId | null // tanaman di petak
+  g: number // poin tumbuh (siap panen saat >= need); tidak pernah turun, tidak pernah layu
+  w: string // tanggal terakhir disiram
+}
+export interface Bq {
+  f: SeedId
+  big: boolean
+  stars: number // 1..3 → tip +0..+2
+  paper: string
+  ribbon: string
+}
+export interface BoardOrder {
+  id: string // tanggal muncul (YYYY-MM-DD); tidak kedaluwarsa
+  who: 'rara' | 'bima' | 'bintang' | 'kakek'
+  f: SeedId
+  big: boolean
+}
+export interface LapakSave {
+  started: boolean
+  keping: number // uang lapak, terpisah dari hati bonus
+  plots: Plot[]
+  seeds: Partial<Record<SeedId, number>>
+  barn: Partial<Record<SeedId, number>> // tangkai hasil panen (tidak pernah basi)
+  shelf: Bq[] // rak lapak, maks 6 buket
+  served: number // pelanggan dilayani (penentu level toko)
+  regs: Partial<Record<BoardOrder['who'], number>> // kartu langganan 0..5, hanya naik
+  board: BoardOrder[] // papan pesanan, maks 3
+  boardDay: string
+  boardDone: number
+  day: string // tanggal pertumbuhan terakhir dihitung
+  seen: string // tanggal kartu Kabar Desa terakhir dilihat
+  sessDay: string
+  sess: number // nomor buka lapak hari ini (penentu undian pelanggan)
+  harvested: number
+  made: number
+  earned: number
+}
+export const LAPAK0: LapakSave = { started: false, keping: 0, plots: [], seeds: {}, barn: {}, shelf: [], served: 0, regs: {}, board: [], boardDay: '', boardDone: 0, day: '', seen: '', sessDay: '', sess: 0, harvested: 0, made: 0, earned: 0 }
 export type MochiState = 'unknown' | 'lost' | 'following' | 'home'
 
 interface Game {
@@ -129,6 +192,12 @@ interface Game {
   decor: Record<string, string> // titik hias → pilihan yang dipasang
   owned: string[] // barang hias yang sudah dibeli: 'titik:pilihan'
   photo: PhotoSave // catatan foto (isi fotonya sendiri TIDAK di simpanan, lihat photo.ts)
+  // --- Fase 4
+  fest: FestSave
+  kite: KiteSave
+  isle: IsleSave
+  // --- Dunia harian Fase 1
+  lapak: LapakSave
   go: (phase: Phase) => void
   open: (id: EvidenceId) => void
   solve: () => void
@@ -187,6 +256,10 @@ export const useGame = create<Game>()(
       decor: {},
       owned: [],
       photo: PHOTO0,
+      fest: FEST0,
+      kite: KITE0,
+      isle: ISLE0,
+      lapak: LAPAK0,
       go: (phase) => set({ phase, overlay: null }),
       open: (id) => set({ active: id, phase: 'puzzle', overlay: null }),
       solve: () => {
@@ -277,6 +350,10 @@ export const useGame = create<Game>()(
         decor: s.decor,
         owned: s.owned,
         photo: s.photo,
+        fest: s.fest,
+        kite: s.kite,
+        isle: s.isle,
+        lapak: s.lapak,
       }),
       // simpanan lama tanpa field baru: isi default
       merge: (p, cur) => {
@@ -286,12 +363,17 @@ export const useGame = create<Game>()(
           ...cur,
           ...o,
           stats: { ...STATS0, ...o.stats },
-          daily: { ...DAILY0, ...o.daily },
+          // streak lama → hari main: streak terbaik (atau streak berjalan) jadi nilai awal, tidak ada yang hilang
+          daily: ((d) => (d.days ? d : { ...d, days: Math.max(d.best || 0, d.streak || 0) }))({ ...DAILY0, ...o.daily }),
           orders: { ...ORDERS0, ...o.orders },
           arcade: { tangkap: legacyArcade(), ...o.arcade },
           fishBook: { ...legacyBook(), ...o.fishBook },
           bondMax: o.bondMax ?? { choco: b.choco, cotton: b.cotton },
           photo: { ...PHOTO0, ...o.photo },
+          fest: { ...FEST0, ...o.fest },
+          kite: { ...KITE0, ...o.kite },
+          isle: { ...ISLE0, ...o.isle },
+          lapak: { ...LAPAK0, ...o.lapak },
           decor: { ...o.decor },
         }
       },

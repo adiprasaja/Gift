@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { snd } from '../audio'
 import { BOND_GIFTS, giftOpen, giftsOpen } from '../bond'
 import { FLOWERS } from '../content'
-import { giveSticker, MISSIONS, missionName, REWARD, rewardOf, streakNow } from '../daily'
+import { giveSticker, MISSIONS, missionName, REWARD, rewardOf, playDays } from '../daily'
 import { angler, FISH, fishKinds, fishOdds, RARITY, spOf, type Rarity } from '../fishdata'
 import { bouquetText, cakeText, ordersOpen, takeOrder, type Shop } from '../orders'
 import { CAKE_KINDS, PAPERS } from '../recipes'
@@ -34,8 +34,8 @@ export function MisiPage() {
   useEffect(() => {
     if (!d.seen) useGame.setState((s) => ({ daily: { ...s.daily, seen: true } }))
   }, [d.seen, d.date])
-  const streak = streakNow(d)
-  const stamps = streak ? ((streak - 1) % 7) + 1 : 0
+  const days = playDays(d)
+  const stamps = days ? ((days - 1) % 7) + 1 : 0
   return (
     <div className="jp">
       <p className="jp-lead">
@@ -83,9 +83,8 @@ export function MisiPage() {
       <section className="ms-streak">
         <h3>
           <span>
-            <Icon name="flame" size={20} /> Streak {streak} hari
+            <Icon name="sun" size={20} /> Hari ke-{days} di desa
           </span>
-          <small>terbaik {d.best}</small>
         </h3>
         <div className="ms-stamps">
           {Array.from({ length: 7 }, (_, i) => (
@@ -94,7 +93,7 @@ export function MisiPage() {
             </span>
           ))}
         </div>
-        <p>minimal 1 misi selesai tiap hari menjaga streak. hari ke-7 dapat stiker emas.</p>
+        <p>tiap hari kamu mampir (selesai misi, panen, atau berjualan) tercatat. tidak harus berturut-turut dan tidak pernah berkurang. tiap 7 hari main ada hadiah emas.</p>
       </section>
     </div>
   )
@@ -104,7 +103,7 @@ export function MisiPage() {
 export function IkanPage() {
   const book = useGame((s) => s.fishBook)
   const story = useGame((s) => !s.reels.includes('laut'))
-  const odds = useGame((s) => fishOdds(streakNow(s.daily), (s.bond.choco + s.bond.cotton) / 2).langka)
+  const odds = useGame((s) => fishOdds(playDays(s.daily), (s.bond.choco + s.bond.cotton) / 2).langka)
   const n = fishKinds(book)
   return (
     <div className="jp">
@@ -119,7 +118,7 @@ export function IkanPage() {
       </p>
       <Bar v={n / FISH.length} />
       <p className="jp-note">
-        {story ? 'selesaikan dulu cerita Si Emas di Pantai Selatan, setelah itu ikan jenis lain mulai muncul.' : `peluang ikan langka sekarang ${pct(odds)}%. naik kalau streak misi dan bond kucingmu naik.`}
+        {story ? 'selesaikan dulu cerita Si Emas di Pantai Selatan, setelah itu ikan jenis lain mulai muncul.' : `peluang ikan langka sekarang ${pct(odds)}%. naik seiring hari main dan bond kucingmu.`}
         {n < FISH.length ? ' lengkapi semua untuk stiker & gelar Kolektor Laut.' : ''}
       </p>
       {(['biasa', 'jarang', 'langka'] as Rarity[]).map((r) => {

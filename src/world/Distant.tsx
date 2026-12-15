@@ -1,8 +1,8 @@
 import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { Cottage, Forest, Mill, type TreeAt } from './Props'
-import { hillGeometry, Island, rng, WATER_Y, type IslandSpec, type Row } from './Terrain'
+import { Cottage, Forest, type TreeAt } from './Props'
+import { Island, rng, WATER_Y, type IslandSpec, type Row } from './Terrain'
 import { toon } from './toon'
 import { LIVE } from './batch'
 import { StaticBatch } from './StaticBatch'
@@ -33,11 +33,9 @@ const ROCKY: Row[] = [
 
 const NORTH: IslandSpec = { cx: -4, cz: -47, a: 13, b: 6.5, n: 6, wob: 0.6, seed: 11 }
 const LIGHT: IslandSpec = { cx: -40, cz: -38, a: 4.2, b: 3.6, n: 3, wob: 0.5, seed: 13 }
-const WEST: IslandSpec = { cx: -47, cz: -6, a: 7.5, b: 11, n: 4, wob: 0.8, seed: 17 }
 const PALM_A: IslandSpec = { cx: -22, cz: 22, a: 3.4, b: 2.6, n: 2.5, wob: 0.3, seed: 19 }
 const PALM_B: IslandSpec = { cx: -24, cz: 38, a: 2.2, b: 1.9, n: 2.2, wob: 0.2, seed: 23 }
 const SOUTH: IslandSpec = { cx: 26, cz: 45, a: 8, b: 3.6, n: 3, wob: 0.4, seed: 29 }
-const MILL: IslandSpec = { cx: 41, cz: 24, a: 6.5, b: 6, n: 3, wob: 0.6, seed: 31 }
 const PEAK: IslandSpec = { cx: 54, cz: -4, a: 10, b: 12, n: 3, wob: 1, seed: 37 }
 const NE: IslandSpec = { cx: 39, cz: -25, a: 6, b: 4.5, n: 3, wob: 0.5, seed: 41 }
 
@@ -59,7 +57,7 @@ function scatterTrees(sp: IslandSpec, count: number, kinds: TreeAt[3][], seed: n
 
 // ---------- bangunan ikonik ----------
 
-function Lighthouse({ position }: { position: [number, number, number] }) {
+export function Lighthouse({ position }: { position: [number, number, number] }) {
   const beam = useRef<THREE.Group>(null)
   const red = toon('#e05a4f')
   const white = toon('#fffaf2')
@@ -358,17 +356,13 @@ export default function Distant() {
     return [
       ...scatterTrees(NORTH, 18, ['round', 'round', 'pine'], 101, northHouses, 1.5),
       ...scatterTrees(LIGHT, 3, ['pine'], 103, (x, z) => Math.hypot(x - LIGHT.cx, z - LIGHT.cz) < 2.6, 0.8),
-      ...scatterTrees(WEST, 34, ['round', 'round', 'pine'], 107, (x, z) => Math.hypot(x - WEST.cx, z - WEST.cz + 1) < 3.2, 1.2),
       ...scatterTrees(PALM_A, 3, ['palm'], 109, () => false, 1),
       [PALM_B.cx, PALM_B.cz, 1, 'palm'] as TreeAt,
       ...scatterTrees(SOUTH, 5, ['palm'], 113, (x) => Math.abs(x - SOUTH.cx) < 2.5, 1),
-      ...scatterTrees(MILL, 7, ['round', 'blossom'], 127, (x, z) => Math.hypot(x - MILL.cx, z - MILL.cz) < 3.2, 1),
       ...scatterTrees(PEAK, 22, ['pine', 'round'], 131, (x, z) => Math.hypot(x - PEAK.cx - 1, z - PEAK.cz) < 6, 1),
       ...scatterTrees(NE, 8, ['round', 'blossom'], 137, (x, z) => Math.hypot(x - NE.cx, z - NE.cz) < 2, 1),
     ]
   }, [])
-  const westHill = useMemo(() => hillGeometry(4.6, 3.2, 3), [])
-  const millHill = useMemo(() => hillGeometry(4, 1.6, 5), [])
   const roofs = ['#e0745e', '#5a7fb0', '#7fb7a4', '#f2a65a', '#c86b8a', '#e0745e', '#8f7fc9']
   const walls = ['#fff3e2', '#fde2e4', '#e8f4ea', '#fff1c9', '#f4efe6', '#e6f0ff', '#fff3e2']
   return (
@@ -380,13 +374,10 @@ export default function Distant() {
       ))}
       <ClockTower position={[NORTH.cx, 0, NORTH.cz - 0.4]} />
       <Dock position={[NORTH.cx + 3.6, 0, NORTH.cz + 5.6]} length={4.5} />
-      {/* mercusuar */}
+      {/* pulau batu kecil di barat laut. (Fase 4: mercusuarnya pindah ke Pulau Cemara yang bisa didatangi;
+          pulau hutan latar di barat kini Pulau Cemara itu sendiri — lihat Cemara.tsx) */}
       <Island spec={LIGHT} rows={ROCKY} rocks={14} M={90} />
-      <Lighthouse position={[LIGHT.cx, 0, LIGHT.cz]} />
-      {/* pulau hutan & bukit di barat */}
-      <Island spec={WEST} rocks={16} M={120} />
-      <mesh geometry={westHill} material={toon('#86c35c')} position={[WEST.cx, 0, WEST.cz - 1]} />
-      <Gazebo position={[WEST.cx, 3.15, WEST.cz - 1]} />
+      <Gazebo position={[LIGHT.cx, 0, LIGHT.cz]} />
       {/* pulau kelapa kecil */}
       <Island spec={PALM_A} rows={SANDY} grass={false} topColor="#f6e4b8" rocks={5} M={70} />
       <Island spec={PALM_B} rows={SANDY} grass={false} topColor="#f6e4b8" rocks={3} M={60} />
@@ -395,11 +386,8 @@ export default function Distant() {
       <Umbrella position={[SOUTH.cx - 1.2, 0, SOUTH.cz - 0.6]} color="#ff8fab" />
       <Umbrella position={[SOUTH.cx + 1.4, 0, SOUTH.cz - 0.2]} color="#8fd3ff" />
       <Dock position={[SOUTH.cx + 4, 0, SOUTH.cz - 2.6]} rotation={Math.PI} length={4} />
-      {/* bukit kincir angin di tenggara */}
-      <Island spec={MILL} rocks={10} M={110} />
-      <mesh geometry={millHill} material={toon('#93cc63')} position={[MILL.cx, 0, MILL.cz]} />
-      <Mill position={[MILL.cx, 1.5, MILL.cz]} rotation={-0.5} height={6} />
-      <Cottage position={[MILL.cx - 3.4, 0, MILL.cz - 2.6]} rotation={0.4} wall="#fff1c9" roof="#c0573f" w={1.8} h={1.2} />
+      {/* (dunia harian Fase 1: pulau kincir di tenggara kini Bukit Kincir yang bisa didatangi — lihat Kincir.tsx;
+          siluetnya dikeluarkan dari batch latar ini, jadi dari desa tidak ada call tambahan) */}
       {/* gunung di timur */}
       <Island spec={PEAK} rows={ROCKY} rocks={20} M={140} />
       <Mountain position={[PEAK.cx + 1, 0, PEAK.cz]} r={6.5} h={11} seed={2} />
@@ -411,7 +399,8 @@ export default function Distant() {
       <Forest trees={trees} shadows={false} palette={1} />
       {/* yang bergerak */}
       <Sailboat center={[-12, -37]} radius={[6, 2]} speed={0.06} phase={0} />
-      <Sailboat center={[27, 18.5]} radius={[6, 2]} speed={-0.05} phase={2} sail="#fff1c9" hull="#5a7fb0" />
+      {/* (dulu berlayar di [27, 18.5] — kini jalur jembatan Bukit Kincir; dipindah ke selat antara pantai & bukit) */}
+      <Sailboat center={[17.6, 21]} radius={[2.6, 1.8]} speed={-0.05} phase={2} sail="#fff1c9" hull="#5a7fb0" />
       <Sailboat center={[-36, 6]} radius={[2.5, 6]} speed={0.07} phase={4} sail="#ffd8e6" hull="#7fb7a4" />
       <Sailboat center={[24, -18]} radius={[7, 2.2]} speed={0.045} phase={1} />
       <Gulls center={[4, -2]} r={9} h={6} />

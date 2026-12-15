@@ -5,7 +5,7 @@ import type { EvidenceId } from '../content'
 // x ke kanan, z ke arah kamera. Satu unit kira-kira satu meter; karakter tingginya ~1.2.
 
 export type Scene = 'village' | 'room'
-export type SpotId = EvidenceId | 'house' | 'arcade' | 'photobooth' | 'florist' | 'mochi' | 'roti' | 'laut' | 'kid' | 'in-me' | 'in-letter' | 'in-cake' | 'in-laptop' | 'in-tv' | 'in-door' | 'in-popcorn' | 'bench' | 'ride' | 'antar'
+export type SpotId = EvidenceId | 'house' | 'arcade' | 'photobooth' | 'florist' | 'mochi' | 'roti' | 'laut' | 'kid' | 'in-me' | 'in-letter' | 'in-cake' | 'in-laptop' | 'in-tv' | 'in-door' | 'in-popcorn' | 'bench' | 'ride' | 'antar' | 'rimba' | 'kolam' | 'serangga' | 'bukit' | 'bingkai' | 'layang' | 'festival' | 'kebun' | 'sekar' | 'lapak' | 'papan'
 
 export interface Spot {
   id: SpotId
@@ -60,6 +60,7 @@ export const SIGNS: [number, number, number, string][] = [
   [-14.7, -14.6, 0.3, 'KINCIR →'],
   [7.7, -3.5, -0.3, 'MOTOR ↑'],
   [-6.7, -18.3, 0, 'SAWAH'],
+  [-19.0, 5.0, 0.3, '← CEMARA'],
 ]
 
 // jalan setapak: [x, z, lebar, panjang]
@@ -78,6 +79,9 @@ export const PATHS: [number, number, number, number][] = [
   [3.6, -4.6, 6.8, 1.1], // ke arcade
   [11.2, 1, 3.8, 1.4], // ke jembatan taman bunga
   [-6.4, -18.4, 1.1, 3.6], // ke kincir
+  // Fase 4: ke Pulau Cemara (barat), dari samping panggung lewat jembatan kayu
+  [-19.6, 2.5, 1.2, 3.0],
+  [-25.1, 3.8, 11.6, 1.3],
 ]
 export function onPath(x: number, z: number, pad = 0.4) {
   return PATHS.some(([px, pz, w, l]) => Math.abs(x - px) < w / 2 + pad && Math.abs(z - pz) < l / 2 + pad)
@@ -225,8 +229,83 @@ export const PAW_TRAIL: [number, number][] = [
   [24.6, -2.8], [25.6, -1.6], [26.5, -0.4], [26.5, 1.2], [27.4, 2.4], [29, 2.6], [30.2, 3.6], [30.6, 5.2], [30.7, 6.8], [31, 8], [32, 8], [32.9, 8.1],
 ]
 
+// ---- Fase 4: Pulau Cemara (barat). Dulu pulau latar (Distant WEST); kini bisa didatangi lewat jembatan
+// kayu dari belakang panggung. Isinya dimuat/dibongkar per zona (lihat zones.ts), jadi titik lama tidak lebih berat.
+export const CEMARA = { cx: -46, cz: 0, a: 9, b: 10.5 }
+export const CEMARA_BRIDGE = { x0: -38.9, x1: -30.4, z: 3.8, w: 2 }
+export const LIGHTHOUSE: [number, number] = [-49.6, -5.6] // mercusuar kecil di atas gundukan batu
+export const RIMBA: [number, number] = [-47.4, -2.6] // Kak Rimba, penjaga mercusuar
+export const POND_C = { x: -43.2, z: 6.9, r: 1.75 } // kolam cemara (ikan air tawar)
+export const LOOKOUT: [number, number] = [-45.6, -8.4] // bangku bukit, menghadap laut utara
+export const BUG_SPOT: [number, number] = [-50.9, 3.8] // tepi hutan: capung / kupu / kunang
+export const FRAME_SPOT: [number, number] = [-41.8, -3.4] // bingkai foto kayu (membingkai mercusuar)
+export const CEMARA_PATHS: [number, number, number, number][] = [
+  [-42.6, 3.8, 8.4, 1.3], // dari jembatan ke tengah pulau
+  [-46.6, 0.3, 1.2, 8.2], // ke utara, ke mercusuar
+  [-44.2, -3.4, 4.8, 1.1], // ke bingkai foto
+  [-45.6, -6.0, 1.0, 4.0], // ke bangku bukit
+  [-49.1, 3.8, 3.8, 1.1], // ke tepi hutan
+]
+export const inCemaraPath = (x: number, z: number, pad: number) => CEMARA_PATHS.some(([px, pz, w, l]) => Math.abs(x - px) < w / 2 + pad && Math.abs(z - pz) < l / 2 + pad)
+function cemaraTrees() {
+  let s = 4241
+  const r = () => {
+    s = (s * 16807) % 2147483647
+    return (s - 1) / 2147483646
+  }
+  const out: [number, number, number][] = []
+  const clear = (x: number, z: number) =>
+    inCemaraPath(x, z, 1.1) ||
+    Math.hypot(x - LIGHTHOUSE[0], z - LIGHTHOUSE[1]) < 3.6 ||
+    Math.hypot(x - RIMBA[0], z - RIMBA[1]) < 1.8 ||
+    Math.hypot(x - POND_C.x, z - POND_C.z) < POND_C.r + 1.6 ||
+    Math.hypot(x - LOOKOUT[0], z - LOOKOUT[1]) < 2.4 ||
+    Math.hypot(x - BUG_SPOT[0], z - BUG_SPOT[1]) < 2 ||
+    Math.hypot(x - FRAME_SPOT[0], z - FRAME_SPOT[1]) < 2.2 ||
+    // lorong pandang kamera (kamera di selatan pemain): dari jembatan, ke mercusuar, ke bangku bukit
+    (x > -45.5 && z > 0.5 && z < 9) ||
+    // (diperlebar: kamera di belakang pemain di titik Kak Rimba / bangku tidak boleh tertutup cemara dekat)
+    (x > -51 && x < -40 && z < 3 && z > -7.5)
+  for (let k = 0; k < 1200 && out.length < 44; k++) {
+    const th = r() * Math.PI * 2
+    const q = 0.3 + Math.sqrt(r()) * 0.66
+    const x = CEMARA.cx + Math.cos(th) * CEMARA.a * 0.95 * q
+    const z = CEMARA.cz + Math.sin(th) * CEMARA.b * 0.93 * q
+    if (clear(x, z) || out.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 1.7)) continue
+    out.push([x, z, 0.85 + r() * 0.45])
+  }
+  return out
+}
+export const CEMARA_TREES = cemaraTrees()
+
+// ---- Dunia harian Fase 1: Bukit Kincir (tenggara; dulu pulau latar MILL di Distant). Jembatan kayu dari tepi
+// selatan Taman Bunga. Isi detail di-stream seperti Pulau Cemara (zones.tsx), dari jauh hanya proxy 1 mesh.
+export const KINCIR = { cx: 31, cz: 22.5, a: 7.5, b: 6.5 }
+export const KINCIR_BRIDGE = { x: 28.5, z0: 8.4, z1: 16.9, w: 2 }
+export const FARM = { cx: 32.1, cz: 22.1, n: 3, size: 1.3, gap: 0.45 } // 3×3 petak (6 terbuka, 9 di level 3)
+export const FARM_BOX = { x0: FARM.cx - 2.45, x1: FARM.cx + 2.45, z0: FARM.cz - 2.45, z1: FARM.cz + 2.45 }
+export const MILL_AT: [number, number] = [35.4, 25.9]
+export const SHED_AT: [number, number] = [25.7, 24.7]
+export const SEKAR: [number, number] = [31.6, 18.1] // Mbak Sekar, petani Bukit Kincir
+export const KINCIR_PATHS: [number, number, number, number][] = [
+  [28.5, 20.6, 1.2, 7.4], // dari jembatan ke selatan, di sisi barat ladang
+  [31.0, 18.6, 4.0, 1.0], // ke Mbak Sekar
+]
+export const KINCIR_TREES: [number, number, number][] = [
+  [24.6, 20.4, 1],
+  [25.2, 27.0, 0.9],
+  [26.3, 18.3, 0.85],
+  [37.6, 19.7, 1],
+  [37.9, 22.7, 0.9],
+  [33.4, 28.0, 0.85],
+  [29.6, 27.9, 0.95],
+]
+// Lapak Bunga + papan pesanan: di Taman, sisi timur toko Bu Melati (pemain menghadap utara ke lapak)
+export const LAPAK_AT: [number, number] = [31.6, -5.6]
+export const PAPAN_AT: [number, number] = [33.5, -5.7]
+
 const village: Layout = {
-  bounds: { x0: -30.2, x1: 34.8, z0: -30.2, z1: 36.6 },
+  bounds: { x0: -54.6, x1: 38.6, z0: -30.2, z1: 36.6 },
   areas: [
     { x0: -30.2, x1: 12.6, z0: -30.2, z1: 12.6 }, // pulau desa (diperluas ke barat & utara)
     { x0: 12.5, x1: 18.1, z0: BRIDGE.z - BRIDGE.w / 2 + 0.05, z1: BRIDGE.z + BRIDGE.w / 2 - 0.05 }, // jembatan timur
@@ -234,6 +313,14 @@ const village: Layout = {
     SOUTH_BRIDGE,
     REST,
     { x0: -10.6, x1: 10.6, z0: 24.3, z1: 36.6 }, // pantai
+    // Fase 4: jembatan & Pulau Cemara (dua kotak di dalam garis tebing superelips)
+    { x0: CEMARA_BRIDGE.x0 - 0.3, x1: CEMARA_BRIDGE.x1 + 0.3, z0: CEMARA_BRIDGE.z - CEMARA_BRIDGE.w / 2 + 0.05, z1: CEMARA_BRIDGE.z + CEMARA_BRIDGE.w / 2 - 0.05 },
+    { x0: CEMARA.cx - 7.6, x1: CEMARA.cx + 7.6, z0: CEMARA.cz - 5, z1: CEMARA.cz + 5 },
+    { x0: CEMARA.cx - 5, x1: CEMARA.cx + 5, z0: CEMARA.cz - 9.2, z1: CEMARA.cz + 9.2 },
+    // Fase 1 harian: jembatan selatan taman & Bukit Kincir (dua kotak di dalam garis tebing superelips)
+    { x0: KINCIR_BRIDGE.x - KINCIR_BRIDGE.w / 2 + 0.05, x1: KINCIR_BRIDGE.x + KINCIR_BRIDGE.w / 2 - 0.05, z0: KINCIR_BRIDGE.z0, z1: KINCIR_BRIDGE.z1 + 0.4 },
+    { x0: KINCIR.cx - 6.4, x1: KINCIR.cx + 6.4, z0: KINCIR.cz - 3.9, z1: KINCIR.cz + 3.9 },
+    { x0: KINCIR.cx - 4.2, x1: KINCIR.cx + 4.2, z0: KINCIR.cz - 5.7, z1: KINCIR.cz + 5.5 },
   ],
   spawn: [0, 9.6],
   circles: [
@@ -274,6 +361,18 @@ const village: Layout = {
     { x: FOUNTAIN.x + 2.9, z: FOUNTAIN.z, r: 0.5 },
     { x: 19.6, z: BRIDGE.z - 1.05, r: 0.12 }, // gapura mawar
     { x: 19.6, z: BRIDGE.z + 1.05, r: 0.12 },
+    // Pulau Cemara
+    ...CEMARA_TREES.map(([x, z, s]) => ({ x, z, r: 0.4 * s })),
+    { x: LIGHTHOUSE[0], z: LIGHTHOUSE[1], r: 2.1 }, // gundukan batu + mercusuar
+    { x: RIMBA[0], z: RIMBA[1], r: 0.3 },
+    { x: POND_C.x, z: POND_C.z, r: POND_C.r },
+    { x: LOOKOUT[0], z: LOOKOUT[1] - 0.15, r: 0.55 }, // bangku bukit
+    { x: FRAME_SPOT[0], z: FRAME_SPOT[1], r: 0.3 }, // bingkai foto
+    // Bukit Kincir
+    ...KINCIR_TREES.map(([x, z, s]) => ({ x, z, r: 0.42 * s })),
+    { x: MILL_AT[0], z: MILL_AT[1], r: 1.6 }, // kincir tepung
+    { x: SEKAR[0], z: SEKAR[1], r: 0.3 },
+    { x: PAPAN_AT[0], z: PAPAN_AT[1], r: 0.35 }, // papan pesanan (taman)
   ],
   boxes: [
     { x0: -3.2, x1: 3.2, z0: -10.4, z1: -4.9 }, // rumah
@@ -286,7 +385,12 @@ const village: Layout = {
     { x0: 12.9, x1: 18, z0: -13, z1: BRIDGE.z - BRIDGE.w / 2 + 0.05 },
     { x0: 12.9, x1: 18, z0: BRIDGE.z + BRIDGE.w / 2 - 0.05, z1: 13 },
     { x0: 18, x1: 36, z0: -13, z1: GARDEN.z0 + 0.9 },
-    { x0: 18, x1: 36, z0: GARDEN.z1 - 0.9, z1: 13 },
+    // (laut selatan taman, kecuali jembatan Bukit Kincir)
+    { x0: 18, x1: KINCIR_BRIDGE.x - KINCIR_BRIDGE.w / 2 + 0.05, z0: GARDEN.z1 - 0.9, z1: 13 },
+    { x0: KINCIR_BRIDGE.x + KINCIR_BRIDGE.w / 2 - 0.05, x1: 36, z0: GARDEN.z1 - 0.9, z1: 13 },
+    FARM_BOX, // ladang (diurus lewat panel Kebun)
+    { x0: SHED_AT[0] - 1.05, x1: SHED_AT[0] + 1.05, z0: SHED_AT[1] - 0.8, z1: SHED_AT[1] + 0.8 }, // gudang panen
+    { x0: LAPAK_AT[0] - 0.95, x1: LAPAK_AT[0] + 0.95, z0: LAPAK_AT[1] - 0.45, z1: LAPAK_AT[1] + 0.45 }, // lapak bunga
     { x0: SHOP.x - SHOP.w / 2, x1: SHOP.x + SHOP.w / 2, z0: SHOP.z - SHOP.d / 2, z1: SHOP.z + SHOP.d / 2 }, // toko bunga
     { x0: -5.75, x1: -1.45, z0: 12.15, z1: 12.5 }, // pagar gerbang
     { x0: 1.45, x1: 5.75, z0: 12.15, z1: 12.5 },
@@ -310,6 +414,20 @@ const village: Layout = {
     // Fase 2 (mekanik santai): bangku di panggung istirahat jembatan selatan (C1) & motor bebas (C3)
     { id: 'bench', at: [-1.6, 18.9], stand: [-0.55, 18.9], face: -Math.PI / 2 },
     { id: 'ride', at: MOTOR, stand: [MOTOR[0] - 1.4, MOTOR[1]], face: Math.PI / 2 },
+    // Fase 4: Pulau Cemara
+    { id: 'rimba', at: RIMBA, stand: [RIMBA[0] + 0.15, RIMBA[1] + 1.3], face: Math.PI },
+    { id: 'kolam', at: [POND_C.x, POND_C.z], stand: [POND_C.x, POND_C.z - POND_C.r - 0.75], face: 0 },
+    { id: 'serangga', at: BUG_SPOT, stand: [BUG_SPOT[0] + 1.2, BUG_SPOT[1]], face: -Math.PI / 2 },
+    { id: 'bukit', at: LOOKOUT, stand: [LOOKOUT[0], LOOKOUT[1] + 0.8], face: Math.PI },
+    { id: 'bingkai', at: FRAME_SPOT, stand: [FRAME_SPOT[0], FRAME_SPOT[1] + 1.2], face: Math.PI },
+    // Fase 4: layang-layang Dek Bintang (C7) & lapak lentera festival (C6) di Pantai Selatan
+    { id: 'layang', at: [KID[0] + 1.0, KID[1] - 1.2], stand: [KID[0] + 1.0, KID[1] + 0.25], face: Math.PI },
+    { id: 'festival', at: [-3.4, 26.4], stand: [-3.4, 27.8], face: Math.PI },
+    // Fase 1 harian (setelah tamat): kebun Bukit Kincir, Mbak Sekar, Lapak Bunga, papan pesanan
+    { id: 'kebun', at: [FARM_BOX.x0 + 0.2, FARM.cz], stand: [FARM_BOX.x0 - 0.75, FARM.cz], face: Math.PI / 2 },
+    { id: 'sekar', at: SEKAR, stand: [SEKAR[0] - 1.3, SEKAR[1] + 0.2], face: Math.PI / 2 },
+    { id: 'lapak', at: LAPAK_AT, stand: [LAPAK_AT[0], LAPAK_AT[1] + 1.25], face: Math.PI },
+    { id: 'papan', at: PAPAN_AT, stand: [PAPAN_AT[0], PAPAN_AT[1] + 1.3], face: Math.PI },
   ],
 }
 

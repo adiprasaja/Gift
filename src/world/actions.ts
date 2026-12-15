@@ -19,6 +19,10 @@ import { bouquetText, cakeText, ensureOrders, nextOrder, ordersOpen, type Shop }
 import { earnExtra } from '../stickers'
 import { destOf, offerDelivery, THANKS as DELIVER_THANKS, wobbleLine } from '../delivery'
 import { HEARTS, spotOf, TOYS, toysGot, type SpotId } from './layout'
+import { fishSpot } from '../fishdata'
+import { festAdd } from '../festival'
+import { isIsle, isleInteract, isleLabel, isleLive, isleMarked } from './isle'
+import { harianInteract, harianLabel, harianLive, harianMarked, isHarian } from './harian'
 
 type G = ReturnType<typeof useGame.getState>
 const isEvidence = (id: SpotId): id is EvidenceId => EVIDENCE.some((e) => e.id === id)
@@ -40,6 +44,8 @@ export { CHAPTERS }
 // Spot yang bisa diperiksa sekarang (tombol "periksa" muncul).
 export function spotLive(id: SpotId, g: G): boolean {
   if (isEvidence(id)) return !g.solved.includes(id)
+  if (isIsle(id)) return isleLive(id, g)
+  if (isHarian(id)) return harianLive(id, g)
   switch (id) {
     case 'house':
       return allSolved(g.solved) || g.unlocked
@@ -76,6 +82,8 @@ export function spotLive(id: SpotId, g: G): boolean {
 
 // Tanda ✦ hanya untuk yang penting buat cerita saat ini.
 export function spotMarked(id: SpotId, g: G): boolean {
+  if (isIsle(id)) return isleMarked(id, g)
+  if (isHarian(id)) return harianMarked(id, g)
   switch (id) {
     case 'florist':
       return g.mochi === 'unknown' || g.mochi === 'following' || (g.mochi === 'home' && !g.flower) || (g.mochi === 'home' && g.errand === 'kerang')
@@ -103,6 +111,8 @@ export function spotMarked(id: SpotId, g: G): boolean {
 
 export function spotLabel(id: SpotId): string {
   if (isEvidence(id)) return PLACES[id]
+  if (isIsle(id)) return isleLabel(id)
+  if (isHarian(id)) return harianLabel(id)
   switch (id) {
     case 'house':
       return useGame.getState().unlocked ? 'masuk · Ruang Nonton' : PLACES[id]
@@ -172,6 +182,8 @@ export function interact(id: SpotId) {
     startChallenge(id)
     return
   }
+  if (isIsle(id)) return isleInteract(id)
+  if (isHarian(id)) return harianInteract(id)
   switch (id) {
     case 'house':
       if (g.unlocked) {
@@ -284,6 +296,7 @@ export function interact(id: SpotId) {
       }
       say(g.reels.includes('laut') ? (g.flags.includes('night') ? STORY.lautNight : STORY.lautFree) : g.flags.includes('laut') ? STORY.lautAgain : STORY.lautFirst, () => {
         useGame.getState().flag('laut')
+        fishSpot.at = 'laut'
         useGame.getState().show('fishing')
       })
       return
@@ -378,6 +391,7 @@ export function finishOrder(shop: Shop, stars: number) {
   useGame.getState().show(null)
   const coins = Math.max(1, Math.min(3, stars))
   useGame.getState().addCoins(coins)
+  festAdd('pesanan')
   const done = useGame.getState().orders[shop]
   nextOrder(shop)
   const { orders } = useGame.getState()
@@ -411,6 +425,7 @@ export function finishDelivery(peak: number) {
   if (!d) return
   const n = g.delivered + 1
   useGame.setState({ delivery: null, delivered: n })
+  festAdd('antar')
   g.addCoins(1)
   snd.fanfare()
   const [x, z] = destOf(d.who)

@@ -187,6 +187,12 @@ function paint(this: THREE.MeshToonMaterial, shader: THREE.WebGLProgramParameter
 	float sw = max( fwidth( lit ) * 1.5, 0.02 );
 	float sh = 1.0 - smoothstep( 0.8 - sw, 0.8 + sw, lit );
 	outgoingLight *= mix( vec3( 1.03, 1.0, 0.95 ), mix( uShade, vec3( 1.26, 1.17, 1.16 ), uSoft ), sh );
+	// grafik-ringan: bayangan kontak tanah tanpa geometri — sisi TEGAK benda (dinding, batang, tiang, pagar,
+	// kaki tokoh) menggelap lembut ke nada bayangan biru-ungu di 0–0.4 m dari tanah datar (y≈0). Permukaan
+	// menghadap atas & benda di bukit tidak tersentuh. Beberapa ALU di program yang sama (0 shader baru).
+	float gUp = dot( normal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );
+	float gC = smoothstep( -0.2, 0.0, vWPos.y ) * ( 1.0 - smoothstep( 0.0, 0.4, vWPos.y ) ) * ( 1.0 - smoothstep( 0.25, 0.7, gUp ) );
+	outgoingLight *= mix( vec3( 1.0 ), uShade * 0.86, gC * 0.38 * ( 1.0 - uSoft * 0.6 ) );
 	// bayangan awan bertepi tegas yang bergerak perlahan melintasi pulau
 	if ( uCloud > 0.001 ) {
 		vec2 cp = vWPos.xz * 0.03 + vec2( uWindT * 0.012, uWindT * 0.006 );

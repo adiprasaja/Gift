@@ -214,7 +214,7 @@ export function Cat({
 }) {
   return (
     <group position={position} rotation={[0, rotation, 0]} scale={scale}>
-      <Blob size={0.66} />
+      <Blob size={0.66} h={0.5} />
       <CatBody look={look} pose={pose} speed={() => 0} />
     </group>
   )
@@ -964,7 +964,7 @@ export function Choco({ scene }: { scene: Scene }) {
         <sphereGeometry args={[0.11, 12, 10]} />
       </mesh>
       <group ref={ref} onClick={(e) => tapCat(e, choco.a, 'choco')} scale={CAT_SCALE.choco}>
-        <Blob size={0.66} />
+        <Blob size={0.66} h={0.5} />
         <CatBody look={OYEN} pose={pose} speed={() => Math.min(choco.a.v / 2.6, 1)} wear={wear} gaze />
         <Bubble kind={() => choco.bubble} y={pose === 'sleep' ? 0.58 : 0.98} />
         {/* area ketuk yang lebih besar */}
@@ -1215,7 +1215,7 @@ export function Cotton({ scene }: { scene: Scene }) {
         tapCat(e, cotton.a, 'cotton')
       }}
     >
-      <Blob size={0.66} />
+      <Blob size={0.66} h={0.5} />
       <CatBody look={MOCHI} pose={pose} speed={() => Math.min(cotton.a.v / 2.6, 1)} wear={wear} gaze />
       <Bubble kind={() => cotton.bubble} y={0.98} />
       <mesh ref={yarn} material={toon('#ff8fb1')} visible={false}>

@@ -59,8 +59,8 @@ export const EXTRAS: (Sticker & { kind: ExtraKind })[] = [
   { id: 'l-bulan', kind: 'langka', name: 'Bulan Sabit', hint: ALL3, glyph: '🌙', color: '#cfc6ff' },
   { id: 'l-burung', kind: 'langka', name: 'Merpati Surat', hint: ALL3, glyph: '🕊️', color: '#e4eefc' },
   { id: 'l-cincin', kind: 'langka', name: 'Cincin Janji', hint: ALL3, glyph: '💍', color: '#ffe6b8' },
-  { id: 'emas7', kind: 'khusus', name: 'Emas 7 Hari', hint: 'streak misi 7 hari', glyph: '🏅', color: '#ffc93c' },
-  { id: 'emas30', kind: 'khusus', name: 'Emas 30 Hari', hint: 'streak misi 30 hari', glyph: '👑', color: '#ffb92e' },
+  { id: 'emas7', kind: 'khusus', name: 'Emas 7 Hari', hint: '7 hari main (tidak harus berturut-turut)', glyph: '🏅', color: '#ffc93c' },
+  { id: 'emas30', kind: 'khusus', name: 'Emas 30 Hari', hint: '30 hari main (tidak harus berturut-turut)', glyph: '👑', color: '#ffb92e' },
   { id: 'angler', kind: 'khusus', name: 'Kolektor Laut', hint: 'lengkapi Buku Ikan', glyph: '🐠', color: '#8fdcec' },
   { id: 'order5', kind: 'khusus', name: 'Langganan Desa', hint: 'selesaikan 5 pesanan', glyph: '🧺', color: '#f0c99a' },
   { id: 'order25', kind: 'khusus', name: 'Toko Andalan', hint: 'selesaikan 25 pesanan', glyph: '🏪', color: '#ffc2a8' },
@@ -69,6 +69,14 @@ export const EXTRAS: (Sticker & { kind: ExtraKind })[] = [
   { id: 'antar5', kind: 'khusus', name: 'Pengantar Santai', hint: 'antar sendiri 5 pesanan', glyph: '📦', color: '#f6d6b0' },
   { id: 'rumahku', kind: 'khusus', name: 'Rumah Kita', hint: 'hias 5 titik di rumah & taman', glyph: '🏡', color: '#ffd9e4' },
   { id: 'album', kind: 'khusus', name: 'Album Kenangan', hint: 'penuhi 6 permintaan foto', glyph: '📷', color: '#d8e6ff' },
+  // Fase 4: Pulau Cemara, layang-layang, festival lentera mingguan (bergilir, satu per festival)
+  { id: 'cemara', kind: 'khusus', name: 'Penjelajah Cemara', hint: 'sapa Kak Rimba & duduk di bangku bukit Pulau Cemara', glyph: '🌲', color: '#bfe3c0' },
+  { id: 'serangga', kind: 'khusus', name: 'Pengamat Serangga', hint: 'amati capung, kupu biru & kunang-kunang di tepi hutan cemara', glyph: '🐞', color: '#d6f0c2' },
+  { id: 'layang12', kind: 'khusus', name: 'Layang Tinggi', hint: 'kumpulkan 12 hati kertas dalam sekali terbang', glyph: '🪁', color: '#ffe0b3' },
+  { id: 'f-lentera', kind: 'khusus', name: 'Lentera Pertama', hint: 'stiker festival lentera (minggu ke-1)', glyph: '🏮', color: '#ffc9a8' },
+  { id: 'f-perahu', kind: 'khusus', name: 'Perahu Kertas', hint: 'stiker festival lentera (minggu ke-2)', glyph: '⛵', color: '#cfe6ff' },
+  { id: 'f-bulan', kind: 'khusus', name: 'Bulan Festival', hint: 'stiker festival lentera (minggu ke-3)', glyph: '🌕', color: '#fff0b8' },
+  { id: 'f-kunang', kind: 'khusus', name: 'Kunang Festival', hint: 'stiker festival lentera (minggu ke-4)', glyph: '✨', color: '#e9f5c4' },
   { id: 'arc5', kind: 'khusus', name: 'Level 5', hint: 'capai level 5 di Tangkap Hati', glyph: '🚀', color: '#c9c2ff' },
 ]
 const left = (k: ExtraKind) => EXTRAS.filter((x) => x.kind === k && !useGame.getState().extras.includes(x.id))

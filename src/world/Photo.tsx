@@ -8,7 +8,7 @@ import { toast } from '../toast'
 import { useGame } from '../store'
 import { choco, cotton } from './Cats'
 import { daytime } from './daytime'
-import { FOUNTAIN, nav, WINDMILL } from './nav'
+import { FOUNTAIN, nav, WINDMILL, LIGHTHOUSE } from './nav'
 import { LITE } from './quality'
 
 // C4: jepretan dari kanvas 3D. Dijalankan SETELAH Post merender (prioritas 2 > Post 1) di tugas yang sama,
@@ -39,6 +39,8 @@ function readShot(cam: THREE.Camera): Shot {
     beach: village && nav.pos.z > 24,
     windmill: village && inFrame(cam, WINDMILL[0], 3, WINDMILL[1], 0.8) && Math.hypot(WINDMILL[0] - cp.x, WINDMILL[1] - cp.z) < 32,
     house: village && inFrame(cam, 0, 1.2, -5.2, 0.8) && Math.hypot(cp.x, cp.z + 5) < 16,
+    // Fase 4: mercusuar Pulau Cemara terlihat di bingkai
+    lighthouse: village && inFrame(cam, LIGHTHOUSE[0], 3.5, LIGHTHOUSE[1], 0.8) && Math.hypot(LIGHTHOUSE[0] - cp.x, LIGHTHOUSE[1] - cp.z) < 30,
   }
 }
 

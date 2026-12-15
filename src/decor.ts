@@ -14,6 +14,7 @@ export interface DecorOpt {
   name: string
   price: number // 0 = bawaan
   sw: string[] // warna contoh di UI
+  gift?: string // Fase 4: tidak dijual — didapat dari kegiatan (teks petunjuk)
 }
 export interface DecorSlot {
   id: string
@@ -92,7 +93,7 @@ export const SLOTS: DecorSlot[] = [
   },
   {
     id: 'lentera', scene: 'yard', name: 'Hiasan jalan', where: 'tepi jalan teras', def: 'kosong',
-    opts: [NONE, { id: 'jamur', name: 'Jamur batu', price: 6, sw: ['#e85d5d', '#fff1d6'] }, { id: 'batu', name: 'Batu pijak', price: 6, sw: ['#c9c2b8'] }, { id: 'kincir', name: 'Kincir kecil', price: 10, sw: ['#8ecae6', '#ffd166'] }],
+    opts: [NONE, { id: 'jamur', name: 'Jamur batu', price: 6, sw: ['#e85d5d', '#fff1d6'] }, { id: 'batu', name: 'Batu pijak', price: 6, sw: ['#c9c2b8'] }, { id: 'kincir', name: 'Kincir kecil', price: 10, sw: ['#8ecae6', '#ffd166'] }, { id: 'festival', name: 'Lentera festival', price: 0, gift: 'hadiah Festival Lentera', sw: ['#ff9a6a', '#8a5a3b'] }],
   },
   {
     id: 'pintu', scene: 'yard', name: 'Hiasan pintu', where: 'pintu depan rumah', def: 'kosong',
@@ -105,7 +106,7 @@ export const pickOf = (decor: Record<string, string>, s: DecorSlot) => {
   return v && s.opts.some((o) => o.id === v) ? v : s.def
 }
 const key = (s: string, o: string) => `${s}:${o}`
-export const owns = (owned: string[], s: DecorSlot, o: DecorOpt) => o.price === 0 || owned.includes(key(s.id, o.id))
+export const owns = (owned: string[], s: DecorSlot, o: DecorOpt) => (o.price === 0 && !o.gift) || owned.includes(key(s.id, o.id))
 export const decorated = (decor: Record<string, string>) => SLOTS.filter((s) => pickOf(decor, s) !== s.def).length
 
 // barang yang dipakai kucing (Cats.tsx): Choco tidur di puncak menara, Cotton di kasur; di desa Cotton
@@ -116,12 +117,13 @@ export const SUNBED = { x: 2.55, z: -2.85 }
 export const hasDecor = (slot: string) => pickOf(useGame.getState().decor, slotOf(slot)) !== slotOf(slot).def
 
 /** beli (sekali) lalu pasang. false = hati bonus kurang */
-export function setDecor(slot: string, opt: string): 'ok' | 'kurang' {
+export function setDecor(slot: string, opt: string): 'ok' | 'kurang' | 'hadiah' {
   const g = useGame.getState()
   const s = slotOf(slot)
   const o = s.opts.find((x) => x.id === opt)
   if (!o) return 'ok'
   if (!owns(g.owned, s, o)) {
+    if (o.gift) return 'hadiah'
     if (g.coins < o.price) return 'kurang'
     g.addCoins(-o.price)
     useGame.setState({ owned: [...g.owned, key(s.id, o.id)] })

@@ -18,6 +18,7 @@ export function HiasPage() {
   const n = decorated(g.decor)
   const pick = (slot: string, opt: string, price: number, has: boolean) => {
     const r = setDecor(slot, opt)
+    if (r === 'hadiah') return toast('belum punya · didapat dari Festival Lentera (setelah cerita tamat)', 3000)
     if (r === 'kurang') return toast(`butuh ${price} hati bonus (punya ${g.coins}). dapat dari pesanan, petak umpet, antaran & foto`, 3000)
     snd.pop()
     if (!has && price) toast(`terpasang ♥ −${price} hati bonus`, 2000)
@@ -55,7 +56,7 @@ export function HiasPage() {
                             {o.sw.length ? o.sw.map((c) => <i key={c} style={{ background: c }} />) : <i className="none" />}
                           </span>
                           {o.name}
-                          <small>{on ? 'terpasang' : has ? 'punya' : `${o.price} ♥`}</small>
+                          <small>{on ? 'terpasang' : has ? 'punya' : o.gift ? o.gift : `${o.price} ♥`}</small>
                         </button>
                       )
                     })}

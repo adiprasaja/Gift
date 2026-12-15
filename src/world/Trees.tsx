@@ -277,7 +277,8 @@ export function FluffyTrees({ items, shadows = true }: { items: FluffyAt[]; shad
   const fruitRef = useRef<THREE.InstancedMesh>(null)
   const coreRef = useRef<THREE.InstancedMesh>(null)
   // (tertutup kartu daun, jadi siluetnya boleh lebih kasar; bola 12x8 → 10x6: 168 → 100 segitiga, pulau jauh 60)
-  const coreGeo = useMemo(() => (shadows ? new THREE.SphereGeometry(1, 10, 6) : new THREE.SphereGeometry(1, 8, 5)), [shadows])
+  // (Fase 0 harian: desa 10x6 → 8x5 = 100 → 70 segitiga; inti tetap tertutup kartu daun, pulau jauh 7x4)
+  const coreGeo = useMemo(() => (shadows ? new THREE.SphereGeometry(1, 8, 5) : new THREE.SphereGeometry(1, 7, 4)), [shadows])
   const coreMat = useMemo(() => {
     const m = new THREE.MeshToonMaterial({ color: '#ffffff', gradientMap: toonClean('#ffffff').gradientMap })
     m.userData.clean = true

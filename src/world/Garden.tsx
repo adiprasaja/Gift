@@ -69,7 +69,9 @@ function PathStrip({ x, z, w, l }: { x: number; z: number; w: number; l: number 
 }
 
 // Jembatan kayu melengkung dengan pagar tali.
-function Bridge() {
+// Fase 4 (zona): digambar di batch DESA (lihat Village.tsx), bukan GardenZone — pangkalnya (x 12.9–14) ada di
+// petak batch (0,0) pusat desa; kalau di batch taman, potongan itu jadi mesh terpisah tiap zona taman terlihat.
+export function GardenBridge() {
   const plank = toon('#c99363')
   const plankB = toon('#b98252')
   const post = toon('#8a5a3b')
@@ -310,12 +312,14 @@ function Fountain() {
 }
 
 // Bedeng bunga: kotak kayu + tanah + barisan bunga satu warna.
-export function FlowerBeds() {
+export function FlowerBeds({ side }: { side: 'desa' | 'taman' }) {
   const wood = toon('#b98252')
   const soil = toon('#7a5236')
+  // bedeng per pulau (zona): taman di x > 14, sisanya di pulau desa
+  const beds = useMemo(() => BEDS.filter(([x]) => (x > 14) === (side === 'taman')), [side])
   const flowers = useMemo(() => {
     const out: { p: [number, number, number]; c: string }[] = []
-    for (const [x, z, w, l, c] of BEDS) {
+    for (const [x, z, w, l, c] of beds) {
       const cols = Math.floor(w / 0.3)
       const rows = Math.max(2, Math.floor(l / 0.32))
       for (let i = 0; i < cols; i++)
@@ -326,10 +330,10 @@ export function FlowerBeds() {
         }
     }
     return out
-  }, [])
+  }, [beds])
   return (
     <group>
-      {BEDS.map(([x, z, w, l], i) => (
+      {beds.map(([x, z, w, l], i) => (
         <group key={i} position={[x, 0, z]}>
           <mesh material={wood} position={[0, 0.15, 0]} castShadow receiveShadow>
             <boxGeometry args={[w, 0.3, l]} />
@@ -495,7 +499,6 @@ export default function Garden() {
     <group>
       <GardenGround />
       <Meadow areas={MEADOW} />
-      <Bridge />
       <RoseArch />
       <FlowerShop />
       <Melati />

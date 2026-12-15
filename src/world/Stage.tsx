@@ -1,7 +1,9 @@
-import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
+import { Canvas, useFrame, useStore, useThree, type ThreeEvent } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { HOOKS } from '../hooks'
+import { installBoxCull, shadowOnlyPass } from './batch'
+import { perfOpt, shadowView, sunShadow } from './cull'
 import { LOOKS } from '../content'
 import { useGame, type Phase } from '../store'
 import { talking, useDialog } from '../dialog'
@@ -24,7 +26,13 @@ import { daytime, mix3, num3, tickDaytime } from './daytime'
 import Interior from './Interior'
 import { TREES, BRIDGE, COTTAGES, cottageBox, HILL, SHOP, STAGE_OFF, WINDMILL, where, SOUTH_BRIDGE, REST, findPath, JUMP_TIME, jumpY, PIER, LAYOUT, nav, NEAR_DIST, placePlayer, resolve, SEATS, warmNav, useNear, walkTo, type Scene, type Spot } from './nav'
 import { PAINT, toon } from './toon'
-import Village from './Village'
+import Village, { GardenZone, PierZone } from './Village'
+import { Zone } from './zones'
+import Cemara, { CemaraProxy } from './Cemara'
+import Kincir, { KincirProxy } from './Kincir'
+import { Weather, weatherK } from './Weather'
+import { LapakStall } from './LapakStall'
+import { Festival } from './Festival'
 import Beach from './Beach'
 import { Post } from './Post'
 import { useReady } from './ready'
@@ -148,6 +156,9 @@ function Mover() {
       if (k.has('ArrowUp') || k.has('w')) dir.y -= 1
       if (k.has('ArrowDown') || k.has('s')) dir.y += 1
       if (dir.lengthSq() === 0 && nav.stick.lengthSq() > 0.01) dir.copy(nav.stick)
+      // Fase 4: duduk di bangku → berdiri lagi begitu ada gerakan (joystick/tombol/ketuk tanah)
+      if (nav.sit && (dir.lengthSq() > 0 || nav.target || nav.jumpReq || g.overlay)) nav.sit = false
+      if (nav.sit) nav.speed = 0
       if (dir.lengthSq() > 0) {
         // arah layar → arah dunia, relatif terhadap kamera yang bisa berputar
         const cy = Math.cos(nav.camYaw)
@@ -262,6 +273,8 @@ const seated = () => nav.scene === 'room' && useTheater.getState().stage !== 'id
 export const dimOf = () => (useTheater.getState().stage !== 'idle' || useFinale.getState().step !== 'off' ? 1 : 0)
 const dimNow = dim
 const MOON = new THREE.Color('#8f7dff')
+const CLOUD_SKY = new THREE.Color('#dfe6ee')
+const CLOUD_FOG = new THREE.Color('#cfd8e2')
 const fogRef: { fog: THREE.Fog | null } = { fog: null }
 const moonK = { v: 0 }
 function Hemi({ scene }: { scene: Scene }) {
@@ -285,11 +298,11 @@ function Hemi({ scene }: { scene: Scene }) {
         tickDaytime(dt)
         const v = daytime.v
         audioWorld.day = v
-        ref.current.intensity = num3(1.3, 1.05, 1.0, v)
-        ref.current.color.copy(mix3('#f2fbff', '#ffc49c', '#9fb0ff', v))
+        ref.current.intensity = num3(1.3, 1.05, 1.0, v) * (1 + weatherK.cloud * 0.06)
+        ref.current.color.copy(mix3('#f2fbff', '#ffc49c', '#9fb0ff', v)).lerp(CLOUD_SKY, weatherK.cloud * 0.35)
         ref.current.groundColor.copy(mix3('#9cc874', '#c88a64', '#46557a', v))
         // cel: kabut jauh biru-udara bersih (bukan krem kusam), menyatu dengan cakrawala langit
-        if (fogRef.fog) fogRef.fog.color.copy(mix3('#d6ecfb', '#f6b9a0', '#2f3166', v))
+        if (fogRef.fog) fogRef.fog.color.copy(mix3('#d6ecfb', '#f6b9a0', '#2f3166', v)).lerp(CLOUD_FOG, weatherK.cloud * 0.4 * Math.max(0, 1 - v))
       } else {
         ref.current.intensity = base * (1 - dimNow.v * deep) + moonK.v * 0.45
         ref.current.color.copy(skyCol).lerp(MOON, moonK.v)
@@ -389,7 +402,7 @@ function Player() {
     if ((xrayTick = (xrayTick + 1) % 30) === 0) addXray(ref.current) // tiap 30 frame: tangkap mesh baru (mis. buket)
     tickXray(camera.position, Math.min(dt, 0.05))
     ref.current.position.copy(nav.pos)
-    ref.current.position.y = seated() ? SEAT_Y : nav.ride ? 0.34 : jumpY()
+    ref.current.position.y = seated() ? SEAT_Y : nav.ride ? 0.34 : nav.sit ? 0.3 : jumpY()
     // squash & stretch: memanjang saat melompat, gepeng sebentar saat mendarat
     const now = performance.now()
     if (nav.puff !== landed.current.puff) landed.current = { puff: nav.puff, at: now }
@@ -402,14 +415,15 @@ function Player() {
     ref.current.rotation.y = nav.heading
   })
   const flower = useGame((s) => (s.gave && s.phase !== 'world' ? null : s.flower))
-  return <Chibi ref={ref} look={LOOKS.her} attend={herAttend} speed={() => nav.speed} sit={() => seated() || nav.ride} hold={flower ? <Bouquet id={flower} scale={flower === 'mawar' && !useGame.getState().bouquet ? 0.9 : 1.15} design={useGame.getState().bouquet} /> : undefined} />
+  return <Chibi ref={ref} look={LOOKS.her} attend={herAttend} speed={() => nav.speed} sit={() => seated() || nav.ride || nav.sit} hold={flower ? <Bouquet id={flower} scale={flower === 'mawar' && !useGame.getState().bouquet ? 0.9 : 1.15} design={useGame.getState().bouquet} /> : undefined} />
 }
 
 // Area di belakang bangunan tinggi: kamera naik supaya pemain tidak tertutup atap.
 // wilayah dunia (untuk nama tempat & establishing shot)
-type Region = 'desa' | 'taman' | 'jembatan' | 'pantai' | 'candi' | 'kebun'
+type Region = 'desa' | 'taman' | 'jembatan' | 'pantai' | 'candi' | 'kebun' | 'cemara'
 function regionOf(x: number, z: number): Region {
   if (x > 17.2) return 'taman'
+  if (x < -37.6) return 'cemara'
   if (x < -17.5 && z < -12.5) return 'candi'
   if (z < -17 && x > -14 && x < 4) return 'kebun'
   if (z > 24.2) return 'pantai'
@@ -421,6 +435,7 @@ const REGION_INFO: Partial<Record<Region, { title: string; sub: string; icon: st
   pantai: { title: 'Pantai Selatan', sub: 'dermaga Kakek Laut', icon: '≋', center: [0, 31], from: [-15, 9, 46] },
   candi: { title: 'Bukit Candi', sub: 'teropong di kaki bukit', icon: '△', center: [-21.5, -20.5], from: [-12.5, 6.5, -7.5] },
   kebun: { title: 'Kebun Utara', sub: 'kincir angin & rumah warga', icon: '✲', center: [-5, -21], from: [8, 9, -9] },
+  cemara: { title: 'Pulau Cemara', sub: 'hutan, kolam & mercusuar Kak Rimba', icon: '▲', center: [-46.5, -2], from: [-33, 8.5, 12] },
 }
 function enterRegion(r: Region) {
   const info = REGION_INFO[r]
@@ -706,7 +721,9 @@ function prologueAt(sec: number, endPos: THREE.Vector3, endLook: THREE.Vector3):
 }
 
 // kotak bayangan (setengah lebar, m): ruangan ±7, desa ±14 di depan kamera
-const SHADOW_HALF = { room: 7, village: 14 }
+// (desa +1 m: pusat kotak kini bergeser per langkah kisi 2 m, bukan per texel — lihat Sun)
+const SHADOW_HALF = { room: 7, village: 15 }
+const SHADOW_SAFETY = 1.5 // s: gambar ulang paling jarang, untuk benda yang tumbuh/dipasang tanpa memindah kotak
 const sunDir = new THREE.Vector3()
 const sunR = new THREE.Vector3()
 const sunU = new THREE.Vector3()
@@ -716,25 +733,39 @@ function Sun({ scene }: { scene: Scene }) {
   const { scene: root, gl } = useThree()
   const since = useRef(Infinity) // detik sejak peta bayangan terakhir digambar
   const size = shadowSize(scene === 'room')
+  useEffect(() => shadowOnlyPass(gl), [gl])
+  // Fase 0 harian: mesh gabungan per petak di-cull pakai kotak (bukan bola) — lihat batch.ts boxCull
+  useEffect(() => installBoxCull(root), [root])
   useEffect(() => {
     const l = light.current
     if (!l) return
     root.add(l.target)
+    shadowView.cam = l.shadow.camera
     return () => {
+      if (shadowView.cam === l.shadow.camera) shadowView.cam = null
       root.remove(l.target)
     }
   }, [root])
+  const lastKey = useRef('')
+  useEffect(() => {
+    // desa: tokoh & kucing tidak masuk peta bayangan (diganti bayangan kontak berarah, lihat Chibi Blob)
+    sunShadow.on = scene === 'village' && !!perfOpt.on
+    return () => void (sunShadow.on = false)
+  }, [scene])
   useFrame((_, dt) => {
     const l = light.current
     if (!l) return
-    // Peta bayangan digambar 30x per detik (15x saat HP berat), bukan tiap frame. Di antaranya peta & matriks
-    // lama dipakai bersama, jadi bayangan tetap menempel di tempatnya. Finale: matahari hampir mati, tidak perlu.
     gl.shadowMap.autoUpdate = false
     since.current += dt
-    const period = 1 / tier.shadowHz
-    if (since.current >= period - 0.004 && (since.current === Infinity || useFinale.getState().step === 'off')) {
-      since.current = since.current > period * 2 ? 0 : since.current - period
-      gl.shadowMap.needsUpdate = true
+    const finaleOff = useFinale.getState().step === 'off'
+    if (scene !== 'village' || !perfOpt.on) {
+      // Ruangan: peta bayangan digambar 30x per detik (15x saat HP berat), bukan tiap frame. Di antaranya peta &
+      // matriks lama dipakai bersama, jadi bayangan tetap menempel di tempatnya. Finale: matahari hampir mati.
+      const period = 1 / tier.shadowHz
+      if (since.current >= period - 0.004 && (since.current === Infinity || finaleOff)) {
+        since.current = since.current > period * 2 ? 0 : since.current - period
+        gl.shadowMap.needsUpdate = true
+      }
     }
     // desa: kotak bayangan digeser ke depan kamera, karena kamera rendah melihat jauh ke depan
     let cx = 0
@@ -747,19 +778,48 @@ function Sun({ scene }: { scene: Scene }) {
       const v = daytime.v
       // siang ±51° (dulu ±35°: bayangan pohon memanjang dan menutupi separuh tanah); senja tetap rendah, tapi tidak bergaris panjang
       sunDir.set(num3(6.5, 9, -5, v), num3(11, 7, 11, v), num3(6, 6.5, 6.5, v))
-      l.intensity = num3(2.3, 2.0, 0.95, v)
+      // cuaca harian (Fase 1): berawan/gerimis = matahari lebih lembut (hanya parameter cahaya, tanpa shader baru)
+      l.intensity = num3(2.3, 2.0, 0.95, v) * (1 - weatherK.cloud * 0.38)
       l.color.copy(mix3('#ffe6bd', '#ff9a5c', '#a9bcff', v))
-      // pusat kotak dikunci ke kisi texel (di bidang cahaya): tepi bayangan tidak merayap saat kamera jalan
-      const texel = (SHADOW_HALF.village * 2) / size
       sunR.crossVectors(UP, sunDir).normalize()
       sunU.crossVectors(sunDir, sunR).normalize()
       const r = cx * sunR.x + cz * sunR.z
       const u = cx * sunU.x + cz * sunU.z
-      const dr = Math.round(r / texel) * texel - r
-      const du = Math.round(u / texel) * texel - u
-      cx += sunR.x * dr + sunU.x * du
-      cy += sunU.y * du
-      cz += sunR.z * dr + sunU.z * du
+      // bayangan kontak berarah untuk tokoh: arah jatuh bayangan di tanah (berlawanan matahari) + panjang per m tinggi
+      const hz = Math.hypot(sunDir.x, sunDir.z)
+      sunShadow.x = -sunDir.x / hz
+      sunShadow.z = -sunDir.z / hz
+      sunShadow.len = Math.min(1.4, hz / Math.max(0.1, sunDir.y))
+      sunShadow.k = THREE.MathUtils.clamp(l.intensity / 2.3, 0.35, 1)
+      if (perfOpt.on) {
+        // Grafik-ringan: peta bayangan dunia DI-CACHE. Isinya kini hanya benda diam (tokoh & kucing digambar
+        // sebagai bayangan kontak), jadi cukup digambar ulang saat kotak bayangan berpindah satu langkah kisi
+        // (STEP m di bidang cahaya, bukan tiap texel), arah matahari berubah (senja/malam/cuaca), atau sekali
+        // per SAFETY detik untuk benda yang tumbuh/dipasang (tanaman kebun, hiasan). Frame biasa: 0 call bayangan.
+        const STEP = 2
+        const sr = Math.round(r / STEP) * STEP
+        const su = Math.round(u / STEP) * STEP
+        cx += sunR.x * (sr - r) + sunU.x * (su - u)
+        cy += sunU.y * (su - u)
+        cz += sunR.z * (sr - r) + sunU.z * (su - u)
+        const key = `${sr},${su},${sunDir.x.toFixed(2)},${sunDir.y.toFixed(2)},${sunDir.z.toFixed(2)}`
+        const due = since.current >= 1 / tier.shadowHz - 0.004 // paling sering = laju lama (30/15 Hz)
+        if (due && (key !== lastKey.current || since.current >= SHADOW_SAFETY) && (finaleOff || since.current === Infinity)) {
+          lastKey.current = key
+          since.current = 0
+          gl.shadowMap.needsUpdate = true
+        }
+        // kotak hanya digeser bersama penggambaran ulang (matriks peta = matriks saat digambar)
+        if (!gl.shadowMap.needsUpdate) return
+      } else {
+        // pusat kotak dikunci ke kisi texel (di bidang cahaya): tepi bayangan tidak merayap saat kamera jalan
+        const texel = (SHADOW_HALF.village * 2) / size
+        const dr = Math.round(r / texel) * texel - r
+        const du = Math.round(u / texel) * texel - u
+        cx += sunR.x * dr + sunU.x * du
+        cy += sunU.y * du
+        cz += sunR.z * dr + sunU.z * du
+      }
     } else {
       // cahaya "jendela" hangat dari kanan-belakang (sisi jendela): bayangan perabot jatuh ke kiri &
       // sedikit ke arah kamera, jadi bayangan kontak di bawah sofa/meja/kue terlihat dari sudut kamera
@@ -910,7 +970,9 @@ function World({ scene }: { scene: Scene }) {
       {scene === 'village' && (
         <>
           <Sea />
-          <Distant />
+          <Zone id="jauh">
+            <Distant />
+          </Zone>
           <JumpingFish />
           <Petals trees={[[19.2, -0.9], [34, -1.5], [34.2, 3.4], [22.6, 8.6]]} />
           <Clouds />
@@ -937,8 +999,27 @@ function World({ scene }: { scene: Scene }) {
       <Cotton scene={scene} />
       {scene === 'village' ? (
         <>
-          <Village />
-          <Beach />
+          {/* Fase 4: tiap pulau satu zona; hanya zona dekat pemain / dalam frustum yang digambar */}
+          <Zone id="desa">
+            <Village />
+          </Zone>
+          <Zone id="taman">
+            <GardenZone />
+            <LapakStall />
+          </Zone>
+          <Zone id="pantai">
+            <Beach />
+            <PierZone />
+            <Festival />
+          </Zone>
+          <Zone id="cemara" proxy={<CemaraProxy />}>
+            <Cemara />
+          </Zone>
+          {/* Dunia harian Fase 1: Bukit Kincir (kebun), di-stream seperti Pulau Cemara */}
+          <Zone id="kincir" proxy={<KincirProxy />}>
+            <Kincir />
+          </Zone>
+          <Weather />
         </>
       ) : (
         <Interior />
@@ -1076,6 +1157,21 @@ function Letterbox() {
   return <div className={'letterbox' + (on ? ' on' : '')} aria-hidden />
 }
 
+// frameloop 'never' di R3F masih menggambar sisa antrean invalidate() (internal.frames 1–2) pada rAF berikutnya.
+// Saat layar tertutup panel, antrean itu dikosongkan supaya benar-benar 0 frame 3D (invalidate() sesudahnya
+// sudah ditolak R3F selama frameloop 'never').
+function FreezeFrames() {
+  const store = useStore()
+  useEffect(
+    () =>
+      store.subscribe((s) => {
+        if (s.frameloop === 'never' && s.internal.frames > 0) s.internal.frames = 0
+      }),
+    [store],
+  )
+  return null
+}
+
 export default function Stage() {
   const phase = useGame((s) => s.phase)
   const overlay = useGame((s) => s.overlay)
@@ -1087,7 +1183,9 @@ export default function Stage() {
   const paused = usePause((p) => p.paused)
   const dpr = useTier((t) => t.dpr)
   const ready = useReady((r) => r.ready)
-  const covered = phase === 'puzzle' || overlay === 'arcade' || overlay === 'photobooth' || overlay === 'fishing' || overlay === 'bakery'
+  // Semua jendela overlay (RetroWindow) punya latar gelap + blur penuh layar: dunia di belakangnya cukup dibekukan
+  // di frame terakhir. Dulu hanya 4 jendela; florist, jurnal, layangan, festival, surat, lapak, kabar desa ikut berhenti.
+  const covered = phase === 'puzzle' || overlay !== null
   return (
     // "graded": color grade dikerjakan shader GRADE (Post), jadi filter CSS kanvas dimatikan supaya
     // saturasi/kontras tidak ditumpuk dua kali. Mode ringan (tanpa post) tetap memakai filter CSS.
@@ -1120,6 +1218,7 @@ export default function Stage() {
         // dengan post, adegan digambar ke target MSAA sendiri: kanvas cukup warna saja
         gl={{ antialias: LITE, depth: LITE, stencil: false, toneMapping: TONE_MAPPING, toneMappingExposure: TONE_EXPOSURE }}
       >
+        <FreezeFrames />
         <World key={scene} scene={scene} />
       </Canvas>
       {/* fade lembut tiap pindah adegan (desa ↔ rumah) */}

@@ -100,7 +100,7 @@ function minigameName(): string | null {
   const g = useGame.getState()
   if (useCh.getState().id) return 'tantangan'
   if (g.phase === 'puzzle') return 'puzzle'
-  if (g.overlay === 'fishing' || g.overlay === 'bakery' || g.overlay === 'florist' || g.overlay === 'arcade') return 'minigame'
+  if (g.overlay === 'fishing' || g.overlay === 'bakery' || g.overlay === 'florist' || g.overlay === 'arcade' || g.overlay === 'kite' || g.overlay === 'festival') return 'minigame'
   return null
 }
 function restartMinigame() {

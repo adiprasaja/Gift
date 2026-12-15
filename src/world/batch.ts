@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { CAST_MIN } from './kit/build'
+import { DYN_CASTERS, perfOpt, sunShadow } from './cull'
+import { HOOKS } from '../hooks'
 
 // Penggabung draw call (pass cel iter4). Dua alat, keduanya tidak mengubah bentuk maupun warna:
 //  - bakeStatic: benda diam di bawah satu grup digabung per jenis material (& per petak dunia).
@@ -222,15 +224,189 @@ export function bakeStatic(root: THREE.Object3D, cell = 0, receive = true) {
     }
   }
   for (const m of made) root.add(m)
+  const shadows = cell > 0 ? bakeShadowCasters(made) : []
+  for (const s of shadows) root.add(s)
+  // petak dunia luar: mesh warna yang bayangannya sudah diwakili mesh bayangan gabungan → boleh di-cull pakai kotak
+  if (cell > 0) for (const m of made) if (!m.castShadow) BOXED.set(m, null)
   if (import.meta.env.DEV) (window as unknown as { __baked?: THREE.Mesh[] }).__baked = [...((window as unknown as { __baked?: THREE.Mesh[] }).__baked ?? []), ...hidden.map((h) => h[0])]
   return () => {
+    for (const s of shadows) {
+      root.remove(s)
+      SHADOW_ONLY.delete(s)
+      s.geometry.dispose()
+    }
+    for (let i = SHADOW_SRC.length - 1; i >= 0; i--) if (shadows.includes(SHADOW_SRC[i][1])) SHADOW_SRC.splice(i, 1)
     for (const m of made) {
+      BOXED.delete(m)
+      m.visible = true
       root.remove(m)
       m.geometry.dispose()
     }
     for (const [m, auto] of hidden) {
       m.visible = true
       m.matrixAutoUpdate = auto
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fase 4 (perf malam): pembuat bayangan gabungan khusus peta bayangan.
+// Di peta bayangan semua mesh gabungan berbagi material kedalaman yang sama (bentuknya saja yang dipakai),
+// jadi pembuat bayangan satu petak dunia — beda material warna sekalipun — cukup SATU draw call.
+// Mesh warna tetap digambar seperti biasa di layar (castShadow=false); mesh bayangan hanya tampil selama
+// renderer.shadowMap.render (lihat shadowOnlyPass). Bentuk bayangan identik: segitiga & sisi yang sama.
+const SHADOW_ONLY = new Set<THREE.Mesh>()
+const SHADOW_SRC: [THREE.Mesh, THREE.Mesh][] = [] // [mesh warna, mesh bayangan gabungannya]
+const shadowMats = new Map<THREE.Side, THREE.MeshBasicMaterial>()
+const shadowMat = (side: THREE.Side) => {
+  let m = shadowMats.get(side)
+  if (!m) shadowMats.set(side, (m = new THREE.MeshBasicMaterial({ side, colorWrite: false })))
+  return m
+}
+function bakeShadowCasters(made: THREE.Mesh[]) {
+  const groups = new Map<string, THREE.Mesh[]>()
+  for (const m of made) {
+    const mat = m.material as THREE.Material
+    // alpha-test (daun berlubang) / pergeseran verteks butuh material kedalaman sendiri → biarkan apa adanya
+    if (!m.castShadow || mat.alphaTest > 0 || mat.shadowSide !== null || (mat as Toon).displacementMap) continue
+    const g = m.geometry
+    g.computeBoundingSphere()
+    const c = g.boundingSphere!.center
+    const k = `${mat.side}#${Math.floor(c.x / 14)},${Math.floor(c.z / 14)}`
+    let l = groups.get(k)
+    if (!l) groups.set(k, (l = []))
+    l.push(m)
+  }
+  const out: THREE.Mesh[] = []
+  for (const list of groups.values()) {
+    if (list.length < 2) continue
+    // hanya verteks yang dipakai segitiga pembuat bayangan yang disalin (hemat memori)
+    let n = 0
+    let nv = 0
+    for (const m of list) {
+      n += m.geometry.userData.cast as number
+      nv += m.geometry.attributes.position.count
+    }
+    const pos = new Float32Array(nv * 3)
+    const idx = nv > 65535 ? new Uint32Array(n) : new Uint16Array(n)
+    let v0 = 0
+    let i0 = 0
+    for (const m of list) {
+      const g = m.geometry
+      const P = g.attributes.position.array as Float32Array
+      const I = g.index!
+      const cast = g.userData.cast as number
+      const remap = new Int32Array(g.attributes.position.count).fill(-1)
+      for (let i = 0; i < cast; i++) {
+        const v = I.getX(i)
+        if (remap[v] < 0) {
+          remap[v] = v0++
+          pos.set(P.subarray(v * 3, v * 3 + 3), remap[v] * 3)
+        }
+        idx[i0++] = remap[v]
+      }
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(pos.slice(0, v0 * 3), 3))
+    g.setIndex(new THREE.BufferAttribute(idx, 1))
+    g.computeBoundingSphere()
+    const s = new THREE.Mesh(g, shadowMat((list[0].material as THREE.Material).side))
+    s.name = 'baked-shadow'
+    s.castShadow = true
+    s.receiveShadow = false
+    s.visible = false
+    s.raycast = () => {}
+    s.matrixAutoUpdate = false
+    SHADOW_ONLY.add(s)
+    out.push(s)
+    for (const m of list) SHADOW_SRC.push([m, s])
+    for (const m of list) m.castShadow = false
+  }
+  return out
+}
+// ---------------------------------------------------------------------------
+// Dunia harian Fase 0 (perf): culling KOTAK untuk mesh gabungan per petak.
+// three.js membuang mesh memakai BOLA pembatas. Mesh gabungan satu petak 14 m itu pipih (tinggi ±1-4 m) tetapi
+// bolanya berjari-jari ±10 m, jadi saat kamera menunduk (sudut pandang game ini) bola itu "menembus" sisi atas
+// frustum dan mesh yang sama sekali tidak terlihat tetap digambar (terukur ±60 call dari Bukit Kincir menghadap
+// desa). Kotak pembatas jauh lebih ketat dan tetap konservatif → tidak ada piksel yang berubah.
+// Aman untuk bayangan: yang didaftarkan hanya mesh warna dengan castShadow=false (bayangannya digambar mesh
+// `baked-shadow` terpisah yang tidak disentuh di sini). Dijalankan di scene.onBeforeRender: kamera & frustum
+// yang SAMA dengan render saat itu (tanpa jeda satu frame), juga benar untuk render kedua post/foto.
+const BOXED = new Map<THREE.Mesh, { box: THREE.Box3; at: THREE.Matrix4 } | null>()
+const cullFr = new THREE.Frustum()
+const cullM = new THREE.Matrix4()
+export function boxCull(camera: THREE.Camera) {
+  const on = perfOpt.on
+  if (on) {
+    camera.updateMatrixWorld()
+    cullFr.setFromProjectionMatrix(cullM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+  }
+  for (const [m, e] of BOXED) {
+    if (!on) {
+      m.visible = true
+      m.geometry.drawRange.count = Infinity
+      continue
+    }
+    let c = e
+    // kotak dunia dihitung sekali; dihitung ulang hanya kalau induknya ternyata berpindah
+    if (!c || !c.at.equals(m.matrixWorld)) {
+      const g = m.geometry
+      if (!g.boundingBox) g.computeBoundingBox()
+      c = { box: g.boundingBox!.clone().applyMatrix4(m.matrixWorld), at: m.matrixWorld.clone() }
+      BOXED.set(m, c)
+    }
+    m.visible = cullFr.intersectsBox(c.box)
+    // Grafik-ringan LOD: indeks petak tersusun [potongan besar][potongan kecil < CAST_MIN]. Petak yang titik
+    // terdekatnya > LOD_FAR m dari kamera hanya menggambar potongan besar — kerikil, bunga pot, kenop, papan
+    // kecil di sana < ±3 px layar & tertutup kabut. Tetap 1 call, tanpa geometri baru.
+    if (m.visible) {
+      const g = m.geometry
+      const cast = g.userData.cast as number | undefined
+      if (cast !== undefined && cast < g.index!.count) {
+        const far = c.box.distanceToPoint(camera.position) > LOD_FAR
+        if (far && cast === 0) m.visible = false // petak jauh yang isinya hanya potongan kecil
+        else g.drawRange.count = far ? cast : Infinity
+      }
+    }
+  }
+}
+const LOD_FAR = 22
+/** pasang sekali per scene (dilepas saat unmount) */
+export function installBoxCull(scene: THREE.Scene) {
+  const prev = scene.onBeforeRender
+  scene.onBeforeRender = function (renderer, sc, camera, ...rest) {
+    boxCull(camera)
+    prev.call(this, renderer, sc, camera, ...rest)
+  }
+  if (HOOKS) Object.assign(window, { __boxed: BOXED })
+  return () => {
+    scene.onBeforeRender = prev
+    for (const m of BOXED.keys()) m.visible = true
+  }
+}
+
+/** pasang sekali per renderer: mesh bayangan gabungan hanya tampil selama peta bayangan digambar */
+export function shadowOnlyPass(gl: THREE.WebGLRenderer) {
+  const sm = gl.shadowMap as THREE.WebGLShadowMap & { __shadowOnly?: boolean }
+  if (sm.__shadowOnly) return
+  sm.__shadowOnly = true
+  const render = sm.render.bind(sm)
+  sm.render = (...a: Parameters<typeof sm.render>) => {
+    // perfOpt.on=false (uji A/B lewat hook tes): cara lama — tiap mesh gabungan membuat bayangannya sendiri
+    const on = perfOpt.on
+    if (on) for (const s of SHADOW_ONLY) s.visible = true
+    else for (const [m, s] of SHADOW_SRC) if (SHADOW_ONLY.has(s)) m.castShadow = true
+    // desa: tokoh & kucing keluar dari peta bayangan (cache), bayangannya = kontak berarah
+    const dyn: THREE.Object3D[] = []
+    if (sunShadow.on) for (const r of DYN_CASTERS) r.traverse((o) => o.castShadow && dyn.push(o))
+    for (const o of dyn) o.castShadow = false
+    try {
+      render(...a)
+    } finally {
+      if (on) for (const s of SHADOW_ONLY) s.visible = false
+      else for (const [m] of SHADOW_SRC) m.castShadow = false
+      for (const o of dyn) o.castShadow = true
     }
   }
 }

@@ -3,6 +3,7 @@ import { FLOWERS } from './content'
 import { MISSIONS, type MissionId } from './daily'
 import { FISH } from './fishdata'
 import { bouquetText, cakeText } from './orders'
+import { validLapak } from './lapak'
 import { hash } from './rng'
 import { useSettings } from './settings'
 import { useGame } from './store'
@@ -10,7 +11,7 @@ import { useGame } from './store'
 // Simpanan sebagai satu paket: dipakai ekspor/impor manual, cadangan otomatis, dan cloud (cloud.ts).
 // Isinya persis kunci localStorage, jadi simpanan lama yang diimpor melewati migrasi yang sama di store.ts.
 
-const GAME = 'opb-v2' // cerita, arcade, buku ikan, misi & streak, pesanan, koleksi, bond
+const GAME = 'opb-v2' // cerita, arcade, buku ikan, misi & hari main, pesanan, koleksi, bond
 const SETTINGS = 'gift-settings'
 const MUTED = 'gift-muted'
 const LEGACY = ['opb-arcade-best', 'opb-arcade-combo', 'gift-fishbook'] // kunci versi lama, masih dibaca saat migrasi
@@ -82,7 +83,13 @@ function checkGame(raw: Record<string, unknown>): Progress {
     (!p.delivery || (typeof p.delivery.who === 'string' && ['kue', 'buket'].includes(p.delivery.kind) && Number.isFinite(p.delivery.stars))) &&
     (!p.owned || strings(p.owned)) &&
     Object.values(p.decor ?? {}).every((v) => typeof v === 'string') &&
-    (!p.photo || (strings(p.photo.done ?? []) && (p.photo.fav == null || typeof p.photo.fav === 'string')))
+    (!p.photo || (strings(p.photo.done ?? []) && (p.photo.fav == null || typeof p.photo.fav === 'string'))) &&
+    // Fase 4: festival lentera, layang-layang, Pulau Cemara
+    (!p.fest || strings(p.fest.held ?? [])) &&
+    (!p.isle || strings(p.isle.bugs ?? [])) &&
+    (!p.kite || typeof (p.kite.motif ?? '') === 'string') &&
+    // dunia harian Fase 1: kebun & lapak bunga
+    (!p.lapak || validLapak(p.lapak))
   if (!ok) throw new SaveError(BROKEN)
   try {
     if (p.orders?.roti) cakeText(p.orders.roti)
@@ -173,7 +180,7 @@ function itemsOf(p: Progress) {
   if (p.errand === 'done') all.add('antar')
   return all
 }
-const numbersOf = (p: Progress) => [p.coins, p.orders?.total, p.arcade?.tangkap?.best, p.arcade?.tangkap?.plays, p.bondMax?.choco ?? p.bond?.choco, p.bondMax?.cotton ?? p.bond?.cotton, p.stats?.fish, p.daily?.best].map((n) => n ?? 0)
+const numbersOf = (p: Progress) => [p.coins, p.orders?.total, p.arcade?.tangkap?.best, p.arcade?.tangkap?.plays, p.bondMax?.choco ?? p.bond?.choco, p.bondMax?.cotton ?? p.bond?.cotton, p.stats?.fish, p.daily?.best, p.daily?.days, p.lapak?.served, p.lapak?.harvested, p.lapak?.made, p.lapak?.boardDone].map((n) => n ?? 0)
 
 export const hasProgress = (s: Save) => itemsOf(progressOf(s)).size > 0 || numbersOf(progressOf(s)).some((n) => n > 0)
 
@@ -198,7 +205,8 @@ export function describe(s: Save): [string, string][] {
     ['Pesanan', `${p.orders?.total ?? 0}`],
     ['Hati bonus', `${p.coins ?? 0}`],
     ['Rekor arcade', `${p.arcade?.tangkap?.best ?? 0}`],
-    ['Streak terbaik', `${p.daily?.best ?? 0} hari`],
+    ['Hari main', `${p.daily?.days || p.daily?.best || 0} hari`],
+    ['Lapak bunga', p.lapak?.started ? `${p.lapak.served ?? 0} pelanggan · ${p.lapak.keping ?? 0} keping` : 'belum dibuka'],
   ]
 }
 

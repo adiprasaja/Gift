@@ -23,6 +23,7 @@ export const nav = {
   full: 0, // lama joystick ditarik penuh
   puff: 0, // naik 1 tiap mendarat (Dust membuat kepulan)
   ride: false, // sedang naik motor (tantangan Boncengan): lebih cepat, duduk di motor
+  sit: false, // Fase 4: duduk santai di bangku (Pulau Cemara, festival); lepas sendiri begitu pemain bergerak
   camSnap: null as number | null, // diisi = kamera langsung diputar ke yaw ini (pindah adegan, teleport)
   camDrag: 0, // putaran kamera dari seretan layar (radian, dihabiskan kamera tiap frame)
   camYaw: 0, // arah kamera mengelilingi pemain (0 = kamera di selatan, menghadap utara); joystick relatif ke sini
@@ -35,6 +36,7 @@ export const jumpY = () => (nav.jumpT < 0 ? 0 : 4 * JUMP_H * (nav.jumpT / JUMP_T
 export function placePlayer(scene: Scene, at?: [number, number], heading = 0) {
   const p = at ?? LAYOUT[scene].spawn
   nav.scene = scene
+  nav.sit = false
   nav.pos.set(p[0], 0, p[1])
   nav.heading = heading
   nav.camSnap = heading + Math.PI

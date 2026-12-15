@@ -10,7 +10,7 @@ import { Chibi } from './Chibi'
 import { useGame } from '../store'
 import { BEDS, COTTAGES, FIELD, keepClear, LAMPS, nav, onPath, PATHS, PIER, ROTI, SCOOTER_OFF, SIGNS, STAGE_OFF, TEMPLE_OFF, TREES, WINDMILL } from './nav'
 import { daytime, mix3, num3 } from './daytime'
-import Garden, { FlowerBeds } from './Garden'
+import Garden, { FlowerBeds, GardenBridge } from './Garden'
 import { Blooms, Scattered } from './Blooms'
 import { Cottage, Forest, Mill, tuftGeometry, tuftMaterial, type TreeAt, leafPuff } from './Props'
 import { Signpost } from './Beach'
@@ -80,7 +80,7 @@ function Trees() {
 }
 
 function Scatter() {
-  const { flowers, tuftAt, bushes } = useMemo(() => {
+  const { flowers, tuftAt, bushAt, puffAt } = useMemo(() => {
     const r = rng(42)
     const flowers: { p: [number, number, number]; c: string }[] = []
     const tufts: [number, number, number][] = []
@@ -114,27 +114,21 @@ function Scatter() {
     ])
       bushes.push([x, 0.25, z, 0.7 + r() * 0.4])
     const tuftAt = tufts.map((p, i) => new THREE.Matrix4().compose(new THREE.Vector3(p[0], 0, p[2]), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, i * 2.4, 0)), new THREE.Vector3().setScalar(0.8 + (i % 5) * 0.12)))
-    return { flowers, tuftAt, bushes }
+    const M = (x: number, y: number, z: number, sx: number, sy: number, sz: number) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz))
+    const bushAt = bushes.map(([x, y, z, s]) => M(x, y, z, s, s * 0.8, s))
+    const puffAt = bushes.flatMap(([x, y, z, s]) => [M(x + 0.18 * s, y + 0.2 * s, z + 0.1 * s, s * 0.55, s * 0.55, s * 0.55), M(x - 0.2 * s, y + 0.12 * s, z + 0.16 * s, s * 0.45, s * 0.45, s * 0.45)])
+    return { flowers, tuftAt, bushAt, puffAt }
   }, [])
   const bush = toon('#5f9f48')
   return (
     <group>
       <Blooms items={flowers} kind="daisy" />
       <Scattered geometry={tuftGeometry()} material={tuftMaterial()} at={tuftAt} far={30} />
-      {/* semak: gumpalan utama + gumpalan kecil lebih terang di atasnya */}
-      <Instances material={bush} castShadow>
-        <primitive object={leafPuff(0.45)} attach="geometry" />
-        {bushes.map(([x, y, z, s], i) => (
-          <Instance key={i} position={[x, y, z]} scale={[s, s * 0.8, s]} />
-        ))}
-      </Instances>
-      <Instances material={toon('#8cc255')}>
-        <primitive object={leafPuff(0.45)} attach="geometry" />
-        {bushes.flatMap(([x, y, z, s], i) => [
-          <Instance key={`${i}a`} position={[x + 0.18 * s, y + 0.2 * s, z + 0.1 * s]} scale={s * 0.55} />,
-          <Instance key={`${i}b`} position={[x - 0.2 * s, y + 0.12 * s, z + 0.16 * s]} scale={s * 0.45} />,
-        ])}
-      </Instances>
+      {/* semak: gumpalan utama + gumpalan kecil lebih terang di atasnya. Grafik-ringan: dulu <Instances> drei =
+          seluruh 63 gumpalan pulau digambar tiap frame (±11rb tri); kini InstancedMesh + culling per-instance
+          (pembuat bayangan pakai bantalan 5 m seperti pohon supaya bayangan di tepi layar tetap ada) */}
+      <Scattered geometry={leafPuff(0.45)} material={bush} at={bushAt} pad={5} cast receive={false} />
+      <Scattered geometry={leafPuff(0.45)} material={toon('#8cc255')} at={puffAt} pad={1} receive={false} />
     </group>
   )
 }
@@ -1580,13 +1574,30 @@ export default function Village() {
       <Gate />
       <PakRoti />
       <PakPos />
-      <Pier />
       <Chicken home={[5.5, 3.6]} />
       <Chicken home={[-5.8, -1.2]} />
       <Chicken home={[-14, -18.6]} />
       <Chicken home={[-17.6, -7.6]} />
+      <FlowerBeds side="desa" />
+      <GardenBridge />
+    </StaticBatch>
+  )
+}
+
+// Fase 4 (zona): Taman Bunga & dermaga Kakek Laut dulu ikut batch desa; kini zona sendiri supaya bisa
+// disembunyikan terpisah (lihat zones.tsx). Petak batch tetap 14 m seperti sebelumnya.
+export function GardenZone() {
+  return (
+    <StaticBatch cell={14}>
       <Garden />
-      <FlowerBeds />
+      <FlowerBeds side="taman" />
+    </StaticBatch>
+  )
+}
+export function PierZone() {
+  return (
+    <StaticBatch cell={14}>
+      <Pier />
     </StaticBatch>
   )
 }

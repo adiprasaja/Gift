@@ -71,6 +71,7 @@ function stoneGeometry(detail: number) {
   return g
 }
 
+const STONE_LOD = 10 // m
 const STONES = ['#c3b7ac', '#b1a69f', '#d2c6b9', '#a49a96']
 const BLOOMS = ['#fffaf0', '#ffe27a', '#ffc4d6', '#fffaf0', '#f7b2c8']
 
@@ -91,6 +92,7 @@ export function PathEdges({ paths, onPath, seed = 17 }: { paths: Path[]; onPath:
   const fringe = useRef<THREE.InstancedMesh>(null)
   const stone = useRef<THREE.InstancedMesh>(null)
   const pebble = useRef<THREE.InstancedMesh>(null)
+  const stoneFar = useRef<THREE.InstancedMesh>(null)
   const stoneInkRef = useRef<THREE.InstancedMesh>(null)
   const pebbleInkRef = useRef<THREE.InstancedMesh>(null)
   const { tufts, stones, pebbles } = useMemo(() => {
@@ -175,7 +177,7 @@ export function PathEdges({ paths, onPath, seed = 17 }: { paths: Path[]; onPath:
       F.instanceMatrix.needsUpdate = true
       F.computeBoundingSphere()
     }
-    for (const [S, list] of [[stone.current, stones], [pebble.current, pebbles], [stoneInkRef.current, stones], [pebbleInkRef.current, pebbles]] as const) {
+    for (const [S, list] of [[stone.current, stones], [stoneFar.current, stones], [pebble.current, pebbles], [stoneInkRef.current, stones], [pebbleInkRef.current, pebbles]] as const) {
       if (!S) continue
       list.forEach(([x, z, s, h, bloom], i) => {
         if (bloom) {
@@ -192,12 +194,21 @@ export function PathEdges({ paths, onPath, seed = 17 }: { paths: Path[]; onPath:
       S.computeBoundingSphere()
     }
   }, [tufts, stones, pebbles])
-  useCull([fringe, stone, stoneInkRef], tufts, { pad: 0.5, far: 34 })
-  useCull([pebble, pebbleInkRef], tufts, { pad: 0.5, far: 16 }) // kerikil ≤6 cm: lebih jauh dari ini < 2 px
+  // Fase 0 harian (diet perf): jarak gambar detail kecil dipersingkat. Batu tepi 7-12 cm di 22 m ≈ 8 px dan sudah
+  // dalam kabut tipis; jumbai rumput tepi menyatu dengan padang di 26 m; garis tepi batu (hull) < 1 px setelah 14 m.
+  useCull([fringe], tufts, { pad: 0.5, far: 26 })
+  // Grafik-ringan LOD jarak: batu tepi 7-12 cm lewat 10 m (±10 px) memakai ikosahedron detail-0 (20 vs 80 segitiga);
+  // normal bulat yang sama menyamarkan faset, warnanya sama. Tiap batu digambar tepat oleh salah satu mesh.
+  useCull([stone], tufts, { pad: 0.5, far: LITE ? 22 : STONE_LOD })
+  useCull([stoneFar], tufts, { pad: 0.5, far: 22, near: STONE_LOD })
+  useCull([stoneInkRef], tufts, { pad: 0.5, far: LITE ? 14 : STONE_LOD }) // hull detail-1 hanya untuk batu detail-1 (lewat 10 m garis ±1 px)
+  useCull([pebble], tufts, { pad: 0.5, far: 12 }) // kerikil ≤6 cm: lebih jauh dari ini < 2 px
+  useCull([pebbleInkRef], tufts, { pad: 0.5, far: 9 })
   return (
     <>
       <instancedMesh ref={fringe} args={[fg, fm, tufts.length]} receiveShadow />
       <instancedMesh ref={stone} args={[sg, sm, stones.length]} receiveShadow />
+      {!LITE && <instancedMesh ref={stoneFar} args={[pg, sm, stones.length]} receiveShadow />}
       <instancedMesh ref={pebble} args={[pg, sm, pebbles.length]} receiveShadow />
       {!LITE && <instancedMesh ref={stoneInkRef} args={[sg, stoneOutline(), stones.length]} />}
       {!LITE && <instancedMesh ref={pebbleInkRef} args={[pg, stoneOutline(), pebbles.length]} />}

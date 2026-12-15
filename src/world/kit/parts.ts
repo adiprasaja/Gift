@@ -80,7 +80,7 @@ export function cottageWindow(k: Kit, at: { x: number; y: number; z: number; ry?
         const sx = sd * (w / 2 + fw + 0.2)
         k.box('shutter', 0.36, h + fw * 1.4, 0.05, { x: sx, z: 0.04, r: 0.02 })
         for (let i = 0; i < 4; i++) k.box('shutterD', 0.28, 0.035, 0.03, { x: sx, z: 0.075, y: -h / 2 + 0.16 + (i * (h - 0.2)) / 3.4 })
-        k.shape('shutterD', heartShape(0.13), 0.03, { x: sx, y: h * 0.32, z: 0.07 })
+        k.shape('shutterD', heartShape(0.13), 0.03, { x: sx, y: h * 0.32, z: 0.07, curve: 6 }) // hati 13 cm: 6 segmen/kurva cukup
       }
     if (o.flowers !== false) {
       const by = -h / 2 - fw - 0.16

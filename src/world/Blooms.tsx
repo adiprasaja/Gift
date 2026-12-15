@@ -8,7 +8,7 @@ import { toon, toonClean } from './toon'
 // Semua bunga satu hamparan = 2 draw call (kepala + tangkai), yang di luar layar dibuang (cull.ts).
 
 /** InstancedMesh diam + culling. Menggantikan drei <Instances> yang menulis ulang semua matriks tiap frame. */
-export function Scattered({ geometry, material, at, colors, far, pad = 0.5 }: { geometry: THREE.BufferGeometry; material: THREE.Material; at: THREE.Matrix4[]; colors?: string[]; far?: number; pad?: number }) {
+export function Scattered({ geometry, material, at, colors, far, pad = 0.5, cast = false, receive = true }: { geometry: THREE.BufferGeometry; material: THREE.Material; at: THREE.Matrix4[]; colors?: string[]; far?: number; pad?: number; cast?: boolean; receive?: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null)
   useLayoutEffect(() => {
     const m = ref.current
@@ -23,7 +23,7 @@ export function Scattered({ geometry, material, at, colors, far, pad = 0.5 }: { 
     m.computeBoundingSphere()
   }, [at, colors])
   useCull([ref], at, { pad, far })
-  return <instancedMesh ref={ref} args={[geometry, material, at.length]} receiveShadow />
+  return <instancedMesh ref={ref} args={[geometry, material, at.length]} castShadow={cast} receiveShadow={receive} />
 }
 
 class Tris {

@@ -256,6 +256,17 @@ const pathDeco: Maker = (o) => {
       ...[0, 1, 2, 3].map((i): Part => ({ s: ['box', 0.03, 0.2, 0.08], c: i % 2 ? '#8ecae6' : '#ffd166', p: [0, 0.7 + Math.cos((i * Math.PI) / 2) * 0.1, 0.03 + Math.sin((i * Math.PI) / 2) * 0.1], r: [(i * Math.PI) / 2, 0, 0] })),
       { s: ['ball', 0.03, 6], c: '#ff6b8a', p: [0, 0.7, 0.05] },
     ]
+  // Fase 4: hadiah Festival Lentera — tiang kayu kecil dengan lentera kertas
+  if (o === 'festival')
+    return [
+      { s: ['cyl', 0.025, 0.03, 0.9, 6], c: '#8a5a3b', p: [0, 0.45, 0] },
+      { s: ['box', 0.26, 0.025, 0.025], c: '#8a5a3b', p: [0.12, 0.88, 0] },
+      { s: ['cyl', 0.004, 0.004, 0.08, 3], c: '#5a3a28', p: [0.22, 0.83, 0] },
+      { s: ['ball', 0.1, 12], c: '#ff9a6a', p: [0.22, 0.7, 0], k: [1, 1.25, 1] },
+      { s: ['cyl', 0.05, 0.05, 0.03, 8], c: '#c0573f', p: [0.22, 0.83, 0] },
+      { s: ['cyl', 0.05, 0.05, 0.03, 8], c: '#c0573f', p: [0.22, 0.57, 0] },
+      { s: ['ball', 0.035, 6], c: '#ffe9a8', p: [0.22, 0.52, 0] },
+    ]
   return []
 }
 const DOOR_AT: Pos = [0, 0, -4.86]

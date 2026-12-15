@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
-import { ensureDaily, streakNow } from '../daily'
+import { ensureDaily, playDays } from '../daily'
+import { tickLapak } from '../lapak'
 import { useDialog } from '../dialog'
 import { bouquetText, cakeText, ensureOrders, ordersOpen } from '../orders'
 import { useGame } from '../store'
@@ -13,6 +14,7 @@ export function useEndlessClock() {
     const run = () => {
       ensureDaily()
       ensureOrders()
+      tickLapak() // kebun & papan pesanan: dihitung per hari kalender (biaya ~0), bukan per frame
     }
     run()
     const id = setInterval(run, 15000)
@@ -38,18 +40,18 @@ export function EndlessHud() {
   const talk = useDialog((s) => s.lines.length > 0)
   const ch = useCh((c) => !!c.id)
   if (!met || talk || ch || !d.ids.length) return null
-  const streak = streakNow(d)
+  const days = playDays(d)
   const t = orders?.taken
   return (
     <>
-      <button className={'mission-chip' + (d.done.length >= 3 ? ' ok' : '')} data-sfx="open" onClick={() => openJournal('misi')} aria-label={`misi harian ${d.done.length} dari 3, streak ${streak} hari`}>
+      <button className={'mission-chip' + (d.done.length >= 3 ? ' ok' : '')} data-sfx="open" onClick={() => openJournal('misi')} aria-label={`misi harian ${d.done.length} dari 3, hari main ke-${days}`}>
         <Icon name={d.done.length >= 3 ? 'check' : 'target'} size={18} />
         <span>
           misi {d.done.length}/{d.ids.length}
         </span>
-        {streak > 0 && (
+        {days > 0 && (
           <em>
-            <Icon name="flame" size={15} /> {streak}
+            <Icon name="sun" size={15} /> {days}
           </em>
         )}
         {!d.seen && <i className="dot" aria-hidden />}

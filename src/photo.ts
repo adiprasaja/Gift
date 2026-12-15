@@ -4,6 +4,7 @@ import { decorated } from './decor'
 import { dayKey, rngOf, shuffled } from './rng'
 import { earnExtra } from './stickers'
 import { useGame } from './store'
+import { festAdd } from './festival'
 
 // C4 — Foto Kenangan (cozy): mode kamera di dunia 3D, 3 permintaan foto santai per hari (tanpa batas
 // waktu dalam hari itu, tanpa gagal: foto yang tidak cocok tetap masuk album), album, foto favorit dipajang.
@@ -67,6 +68,7 @@ export interface Shot {
   beach: boolean
   windmill: boolean
   house: boolean
+  lighthouse: boolean // Fase 4
 }
 type G = ReturnType<typeof useGame.getState>
 export interface Req {
@@ -90,6 +92,8 @@ export const REQS: Req[] = [
   { id: 'pantai', text: 'kucing di Pantai Selatan', icon: '🏖️', can: () => true, ok: (s) => s.beach && (near(s.choco) || near(s.cotton)) },
   { id: 'motor', text: 'jalan-jalan naik motor', icon: '🛵', can: (g) => g.solved.includes('route'), ok: (s) => s.ride },
   { id: 'rumah', text: 'rumah yang sudah dihias', icon: '🏡', can: (g) => decorated(g.decor) > 0, ok: (s) => s.house },
+  // Fase 4: Pulau Cemara (selalu bisa: pulau terbuka sejak awal)
+  { id: 'mercusuar', text: 'mercusuar di Pulau Cemara', icon: '🗼', can: () => true, ok: (s) => s.lighthouse },
   { id: 'dalam', text: 'kucing di dalam rumah', icon: '🛋️', can: (g) => g.unlocked, ok: (s) => s.scene === 'room' && (near(s.choco, 6) || near(s.cotton, 6)) },
 ]
 /** 3 permintaan hari ini (sama sepanjang hari, hanya yang bisa dipenuhi dengan progres sekarang) */
@@ -121,7 +125,10 @@ export function savePhoto(url: string, shot: Shot): string[] {
   const done = [...g.photo.done.filter((k) => k.startsWith(day)), ...fresh.map((r) => `${day}:${r.id}`)]
   const got = g.photo.got + fresh.length
   useGame.setState({ photo: { ...g.photo, n: g.photo.n + 1, done, got } })
-  if (fresh.length) g.addCoins(fresh.length)
+  if (fresh.length) {
+    g.addCoins(fresh.length)
+    festAdd('foto')
+  }
   if (got >= 6) earnExtra('album')
   return fresh.map((r) => r.text)
 }

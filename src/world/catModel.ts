@@ -89,7 +89,12 @@ export class Bag {
   }
 }
 
-export const ball = (r: number, seg = 18) => new THREE.SphereGeometry(r, seg, Math.round(seg * 0.75))
+// grafik-ringan: segmen bola ×0,75 (badan 24→18, kepala 26→20; ±44% segitiga lebih sedikit, hull ikut turun).
+// Kucing di layar ±60-120 px; arsiran cel 3 tingkat menyembunyikan faset.
+export const ball = (r: number, seg = 18) => {
+  const s = Math.max(8, Math.round(seg * 0.75))
+  return new THREE.SphereGeometry(r, s, Math.round(s * 0.75))
+}
 
 // Belang: pita di permukaan bola satuan mengelilingi sumbu z, meruncing di kedua ujung.
 // th = posisi di sepanjang sumbu z (0 = ujung +z), w = setengah lebar, p0..p1 = rentang keliling.

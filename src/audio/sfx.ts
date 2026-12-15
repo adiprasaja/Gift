@@ -32,6 +32,7 @@ const VOICE: Record<string, [number, 'talk' | 'cat' | 'tick']> = {
   laut: [115, 'talk'],
   bintang: [360, 'talk'],
   pos: [170, 'talk'],
+  rimba: [190, 'talk'], // Fase 4: Kak Rimba
   oyen: [620, 'cat'],
   mochi: [760, 'cat'],
   narrator: [0, 'tick'],

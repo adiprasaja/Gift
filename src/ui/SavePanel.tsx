@@ -162,7 +162,7 @@ export function ExportPage({ onBack }: { onBack: () => void }) {
       </label>
       <textarea id="sv-out" ref={box} className="sv-text" readOnly value={text} onFocus={(e) => e.currentTarget.select()} />
       <CopyButton className="btn-wood" text={text} label="Salin kode" box={box} />
-      <p className="sv-hint">Isinya semua progres: cerita, arcade, buku ikan, misi & streak, pesanan, koleksi, bond, dan pengaturan.</p>
+      <p className="sv-hint">Isinya semua progres: cerita, arcade, buku ikan, misi & hari main, pesanan, koleksi, bond, kebun & lapak bunga, dan pengaturan.</p>
       <Back onBack={onBack} />
     </>
   )
