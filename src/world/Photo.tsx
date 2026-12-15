@@ -2,7 +2,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useRef } from 'react'
 import * as THREE from 'three'
 import { HOOKS } from '../hooks'
-import { PHOTO_W, savePhoto, todayReqs, usePhotoMode, type Shot } from '../photo'
+import { PHOTO_W, photoPay, savePhoto, todayReqs, usePhotoMode, type Shot } from '../photo'
 import { snd } from '../audio'
 import { toast } from '../toast'
 import { useGame } from '../store'
@@ -82,7 +82,7 @@ export function PhotoMode() {
     }
     snd.pop()
     const got = savePhoto(url, readShot(camera))
-    toast(got.length ? `foto tersimpan di album ♥ permintaan terpenuhi: ${got.join(', ')} · +${got.length} hati bonus` : 'foto tersimpan di album ♥', 3200)
+    toast(got.length ? `foto tersimpan di album ♥ permintaan terpenuhi: ${got.join(', ')}${photoPay ? ` · +${photoPay} ✿` : ''}` : 'foto tersimpan di album ♥', 3200)
     // Prioritas > 0 mematikan render otomatis R3F. Mode penuh: Post (prioritas 1) yang menggambar, foto dibaca
     // sesudahnya (2). Mode ringan: TIDAK ada Post yang menggambar → harus prioritas 0, kalau tidak layar kosong.
   }, LITE ? 0 : 2)

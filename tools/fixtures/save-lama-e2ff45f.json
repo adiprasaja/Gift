@@ -1,0 +1,8 @@
+{
+  "app": "desa-kecil",
+  "v": 1,
+  "at": 1765500000000,
+  "keys": {
+    "opb-v2": "{\"state\":{\"solved\":[\"ticket\",\"map\",\"cake\",\"photo\"],\"unlocked\":true,\"letterRead\":true,\"wished\":true,\"mochi\":\"home\",\"flower\":null,\"gave\":true,\"watched\":true,\"hearts\":[0,1,2,3,4,5,6,7],\"reels\":[\"roti\",\"laut\",\"cotton\"],\"flags\":[\"concluded\",\"afterLetter\"],\"cake\":null,\"bouquet\":null,\"treats\":4,\"bond\":{\"choco\":3,\"cotton\":2},\"stickers\":[\"pintu\",\"tiket\"],\"stats\":{\"fish\":12,\"jumps\":30,\"recipes\":[],\"hintUsed\":false,\"cakes\":[\"pandan:krim\"],\"bouquets\":[\"mawar:krem\"]},\"errand\":\"done\",\"daily\":{\"date\":\"2026-12-10\",\"ids\":[\"ikan\",\"kue\",\"foto\"],\"prog\":{\"ikan\":3},\"done\":[\"ikan\"],\"beat\":0,\"chest\":false,\"seen\":true,\"streak\":2,\"best\":4,\"lastDate\":\"2026-12-10\",\"days\":6},\"arcade\":{\"tangkap\":{\"best\":88,\"last\":40,\"combo\":9,\"level\":4,\"plays\":11,\"day\":\"2026-12-10\",\"dayBest\":40,\"prev\":70}},\"fishBook\":{\"nila\":3,\"kakap\":1},\"orders\":{\"seed\":\"2026-12-10\",\"total\":5,\"roti\":null,\"melati\":null,\"taken\":null},\"coins\":23,\"extras\":[\"harian-1\"],\"bondMax\":{\"choco\":3,\"cotton\":2},\"wear\":{\"choco\":\"pita\",\"cotton\":null},\"tod\":2,\"hideSeen\":[\"sumur\"],\"delivery\":null,\"delivered\":2,\"decor\":{\"karpet\":\"sage\",\"kasur\":\"rotan\"},\"owned\":[\"karpet:sage\",\"kasur:rotan\"],\"photo\":{\"fav\":null,\"done\":[\"2026-12-09:senja\"],\"n\":4,\"got\":1}},\"version\":0}"
+  }
+}

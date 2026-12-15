@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { ensureDaily, playDays } from '../daily'
 import { tickLapak } from '../lapak'
+import { walletTick } from '../econ'
 import { useDialog } from '../dialog'
 import { bouquetText, cakeText, ensureOrders, ordersOpen } from '../orders'
 import { useGame } from '../store'
@@ -15,6 +16,7 @@ export function useEndlessClock() {
       ensureDaily()
       ensureOrders()
       tickLapak() // kebun & papan pesanan: dihitung per hari kalender (biaya ~0), bukan per frame
+      walletTick() // dompet kelopak: batas harian, pencairan keping lama, surat pembuka (hanya di desa)
     }
     run()
     const id = setInterval(run, 15000)

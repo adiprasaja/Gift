@@ -5,6 +5,7 @@ import type { BondMax, WearId } from './bond'
 import type { DailyState } from './daily'
 import { legacyBook, type FishBook } from './fishdata'
 import type { Orders } from './orders'
+import { migrate, SHOP0, SV, WALLET0, type ShopSave, type WalletSave } from './migrate'
 import { dayKey } from './rng'
 
 export type Phase =
@@ -97,7 +98,7 @@ export interface KiteSave {
   total: number // hati kertas yang pernah dikumpulkan (membuka motif)
   best: number // terbanyak dalam satu terbang
   day: string
-  dayCoins: number // hati bonus dari layangan hari ini (maks 3)
+  dayCoins: number // hadiah layangan hari ini (maks 3 × 10 ✿ ke kantong bonus)
   motif: string
   plays: number
 }
@@ -130,7 +131,7 @@ export interface BoardOrder {
 }
 export interface LapakSave {
   started: boolean
-  keping: number // uang lapak, terpisah dari hati bonus
+  keping: number // (v1) uang lapak lama. Sejak v2 selalu 0: dimigrasi ke kelopak (migrate.ts)
   plots: Plot[]
   seeds: Partial<Record<SeedId, number>>
   barn: Partial<Record<SeedId, number>> // tangkai hasil panen (tidak pernah basi)
@@ -179,7 +180,7 @@ interface Game {
   arcade: Record<string, ArcadeRec>
   fishBook: FishBook
   orders: Orders
-  coins: number // hati bonus (bukan 8 hati kecil cerita)
+  coins: number // (v1) hati bonus lama. Sejak v2 selalu 0: dimigrasi ×10 ke kelopak (migrate.ts)
   extras: string[] // stiker harian / langka / emas, terpisah dari 17 stiker cerita
   bondMax: BondMax // bond tertinggi yang pernah dicapai: penentu hadiah
   wear: Record<'choco' | 'cotton', WearId | null>
@@ -198,6 +199,12 @@ interface Game {
   isle: IsleSave
   // --- Dunia harian Fase 1
   lapak: LapakSave
+  // --- cozy v2 (migrate.ts, econ.ts): satu dompet kelopak ✿ untuk barang. ♥ tetap milik cerita.
+  sv: number // versi isi simpanan (lihat migrate.ts)
+  kelopak: number // saldo kelopak ✿
+  earnedTotal: number // ✿ yang pernah didapat, HANYA naik (pembanding progres cloud, pengganti saldo)
+  wallet: WalletSave // batas harian lunak, misi terbawa, pencairan keping lama, surat pembuka, kupon
+  shop: Record<string, ShopSave> // toko v2 (bunga, nanti roti): pelanggan, langganan, dekor, resep
   go: (phase: Phase) => void
   open: (id: EvidenceId) => void
   solve: () => void
@@ -208,7 +215,6 @@ interface Game {
   collect: (i: number) => void
   addReel: (r: ReelId) => void
   addTreat: (n: number) => void
-  addCoins: (n: number) => void
   recordArcade: (game: string, r: { score: number; combo: number; level: number }) => boolean // true = rekor baru
   addBond: (cat: 'choco' | 'cotton', v: number) => void
   stat: (p: Partial<Stats>) => void
@@ -260,7 +266,12 @@ export const useGame = create<Game>()(
       kite: KITE0,
       isle: ISLE0,
       lapak: LAPAK0,
-      go: (phase) => set({ phase, overlay: null }),
+      sv: SV,
+      kelopak: 0,
+      earnedTotal: 0,
+      wallet: WALLET0,
+      shop: { bunga: SHOP0 },
+      go:(phase) => set({ phase, overlay: null }),
       open: (id) => set({ active: id, phase: 'puzzle', overlay: null }),
       solve: () => {
         const a = get().active
@@ -279,7 +290,6 @@ export const useGame = create<Game>()(
       set: (p) => set(p),
       stat: (p) => set((s) => ({ stats: { ...s.stats, ...p } })),
       addTreat: (n) => set((s) => ({ treats: Math.max(0, s.treats + n) })),
-      addCoins: (n) => set((s) => ({ coins: Math.max(0, s.coins + n) })),
       recordArcade: (game, r) => {
         const a = get().arcade[game] ?? ARC0
         const today = dayKey()
@@ -354,10 +364,15 @@ export const useGame = create<Game>()(
         kite: s.kite,
         isle: s.isle,
         lapak: s.lapak,
+        sv: s.sv,
+        kelopak: s.kelopak,
+        earnedTotal: s.earnedTotal,
+        wallet: s.wallet,
+        shop: s.shop,
       }),
-      // simpanan lama tanpa field baru: isi default
+      // simpanan lama tanpa field baru: isi default. migrate() = fungsi yang SAMA dengan save.ts progressOf()
       merge: (p, cur) => {
-        const o = (p ?? {}) as Partial<Game>
+        const o = migrate((p ?? {}) as Record<string, unknown>) as Partial<Game>
         const b = o.bond ?? cur.bond
         return {
           ...cur,
@@ -375,6 +390,8 @@ export const useGame = create<Game>()(
           isle: { ...ISLE0, ...o.isle },
           lapak: { ...LAPAK0, ...o.lapak },
           decor: { ...o.decor },
+          wallet: { ...WALLET0, ...o.wallet },
+          shop: Object.fromEntries(Object.entries({ bunga: SHOP0, ...o.shop }).map(([k, v]) => [k, { ...SHOP0, ...v }])),
         }
       },
     },

@@ -18,6 +18,7 @@ import { toonClean } from './toon'
 import { HOOKS } from '../hooks'
 import { openCatMenu } from '../catmenu'
 import { festAdd } from '../festival'
+import { earnBonus } from '../econ'
 
 // Bagian 3D dari mekanik santai (lihat ../cozy.ts): petak umpet, motor bebas, pilihan waktu.
 
@@ -121,9 +122,9 @@ function found(cat: HideCat) {
   const name = cat === 'choco' ? 'Choco' : 'Cotton'
   if (next.found.choco && next.found.cotton) {
     // ronde selesai: hadiah kecil, tanpa skor/bintang (tidak ada yang bisa "kalah")
-    g.addCoins(1)
+    const pay = earnBonus(10)
     festAdd('umpet')
-    toast(`ketemu ${name} ${HIDE_SPOTS[i][2]}! dua-duanya ketemu ♥ +1 hati bonus`, 3200)
+    toast(`ketemu ${name} ${HIDE_SPOTS[i][2]}! dua-duanya ketemu ♥${pay ? ` +${pay} ✿` : ''}`, 3200)
     if (HIDE_SPOTS.every((_, k) => useGame.getState().hideSeen.includes(spotKey(k)))) earnExtra('umpet')
     setTimeout(() => useCozy.setState({ hide: null }), 1800)
   } else toast(`ketemu ${name} ${HIDE_SPOTS[i][2]}! ♥`, 2400)
@@ -145,8 +146,8 @@ cozyApi.pickTod = (t: Tod) => {
   const key = 'tod-' + t
   if (!g.flags.includes(key)) {
     g.flag(key)
-    g.addCoins(1)
-    setTimeout(() => toast(`pertama kali melihat desa waktu ${TOD_NAME[t]} · +1 hati bonus`, 2600), 3700)
+    const pay = earnBonus(10)
+    setTimeout(() => toast(`pertama kali melihat desa waktu ${TOD_NAME[t]}${pay ? ` · +${pay} ✿` : ''}`, 2600), 3700)
     const seen = [0, 1, 2].every((k) => useGame.getState().flags.includes('tod-' + k))
     if (seen) setTimeout(() => earnExtra('waktu'), 6400)
   }

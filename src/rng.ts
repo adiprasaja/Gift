@@ -31,6 +31,9 @@ export function dayKey(d = new Date()) {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
+// Jam harian game (lapak, misi, dompet). Bisa ditimpa bot tes (jam palsu) supaya "hari +1/+7/+30" bisa disimulasikan.
+export const clock = { today: () => dayKey() }
+
 // selisih hari kalender (b - a), kebal jam & pergantian zona waktu
 export function dayDiff(a: string, b: string) {
   if (!a || !b) return Infinity

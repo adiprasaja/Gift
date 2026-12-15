@@ -8,6 +8,10 @@ import { gameNow } from '../settings'
 import { FishIcon } from '../ui/FishIcon'
 import { drawFish } from './fishArt'
 import { festAdd } from '../festival'
+import { earnBonus } from '../econ'
+
+// kelopak dari ikan langka terakhir (kantong bonus; 0 = tidak ditampilkan, tidak pernah "+0")
+let rarePay = 0
 
 // Mancing bareng Kakek Laut.
 //  1. tahan → meteran tenaga naik-turun, lepas → kail terlempar (makin jauh, ikannya makin besar)
@@ -581,7 +585,7 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
             const fish = useGame.getState().stats.fish + 1
             useGame.getState().stat({ fish })
             if (fish >= 10) earn('fish10')
-            if (!story && sp.rarity === 'langka') useGame.getState().addCoins(1)
+            rarePay = !story && sp.rarity === 'langka' ? earnBonus(10) : 0
             if (isNew && fishKinds(useGame.getState().fishBook) === FISH.length) earnExtra('angler')
             progress('ikan')
           }
@@ -850,7 +854,7 @@ export default function Fishing({ story, onDone }: { story: boolean; onDone: () 
             {last.sp.id !== 'bot' && <>{last.cm} cm · </>}
             {!story && gotEmas ? 'ikan legenda desa. dia mampir menyapa lagi!' : last.sp.note}
           </p>
-          {last.sp.id !== 'bot' && <p className="fish-treat">+1 camilan kucing untuk Choco & Cotton{!story && last.sp.rarity === 'langka' ? ' · +1 hati bonus' : ''}</p>}
+          {last.sp.id !== 'bot' && <p className="fish-treat">+1 camilan kucing untuk Choco & Cotton{!story && last.sp.rarity === 'langka' && rarePay ? ` · +${rarePay} ✿` : ''}</p>}
           {giveBait && <p className="fish-gift">Kakek memberimu umpan udang spesial. lempar sejauh-jauhnya ke tempat Si Emas!</p>}
           {story && gotEmas ? (
             <button className="px-btn primary" onClick={onDone}>

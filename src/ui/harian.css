@@ -57,12 +57,16 @@
   gap: 5px;
   font: 800 14px var(--body-font);
 }
+/* kelopak ✿ (cozy v2): glyph, bukan koin */
 .hr-keping i {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, var(--ui-sun-2), var(--ui-sun) 60%, #d99a2b);
-  border: 1.5px solid rgba(120, 74, 20, 0.6);
+  font-style: normal;
+  font-size: 15px;
+  line-height: 1;
+  color: #e0527a;
+}
+.hr-free {
+  font: 800 13px var(--body-font);
+  color: #4f8a4a;
 }
 .hr-acts {
   display: flex;

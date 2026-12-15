@@ -3,6 +3,7 @@ import { useGame, FEST0 } from './store'
 import { toast } from './toast'
 import { showBanner } from './banner'
 import { earnExtra } from './stickers'
+import { earnBonus } from './econ'
 import { snd } from './audio'
 
 // C6 — Festival Lentera mingguan (Fase 4). Arah Galih: COZY.
@@ -103,14 +104,14 @@ festApi.release = () => {
   if (f.lanterns === 0) setTimeout(() => toast('lenteranya terbang pelan… 🏮', 2200), 300)
 }
 
-/** permainan kecil selesai: +1 hati bonus sekali per permainan per festival */
+/** permainan kecil selesai: kantong bonus 10 ✿ sekali per permainan per festival */
 export function festGameDone(k: FestGame) {
   const f = useFest.getState()
   if (!f.on) return
   if (!f.played[k]) {
-    useGame.getState().addCoins(1)
+    const n = earnBonus(10)
     snd.sparkle()
-    toast(`selesai! +1 hati bonus ♥`, 2200)
+    toast(n ? `selesai! +${n} ✿` : 'selesai! seru ya', 2200)
   }
   useFest.setState({ played: { ...f.played, [k]: true }, game: null })
 }
@@ -128,8 +129,8 @@ festApi.end = () => {
   const sticker = FEST_STICKERS[n % FEST_STICKERS.length]
   const got = earnExtra(sticker, true)
   const [who, line] = FEST_LINES[n % FEST_LINES.length]
-  if (!got) g.addCoins(2) // semua stiker festival sudah ada: ganti hati bonus
-  showBanner('Festival Selesai', got ? 'stiker festival baru · lentera hias bisa dipasang di rumah' : '+2 hati bonus · lentera hias bisa dipasang di rumah', '🏮', 'terima kasih')
+  const pay = got ? 0 : earnBonus(20) // semua stiker festival sudah ada: ganti kantong bonus
+  showBanner('Festival Selesai', got ? 'stiker festival baru · lentera hias bisa dipasang di rumah' : `${pay ? `+${pay} ✿ · ` : ''}lentera hias bisa dipasang di rumah`, '🏮', 'terima kasih')
   setTimeout(() => toast(`${who}: “${line}”`, 6000), 2600)
   snd.fanfare()
 }

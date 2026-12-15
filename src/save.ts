@@ -4,6 +4,7 @@ import { MISSIONS, type MissionId } from './daily'
 import { FISH } from './fishdata'
 import { bouquetText, cakeText } from './orders'
 import { validLapak } from './lapak'
+import { migrate, type ShopSave, type WalletSave } from './migrate'
 import { hash } from './rng'
 import { useSettings } from './settings'
 import { useGame } from './store'
@@ -19,9 +20,12 @@ const LITE_KEY = 'gift-lite-2' // turunan dari settings.quality (lihat world/qua
 const BACKUPS = 'gift-backups'
 const EPOCH = 'gift-save-epoch'
 
+// v2 (cozy v2): kelopak ✿ menggantikan hati bonus + keping lapak. Build lama menolak v2 dengan pesan
+// "versi lebih baru" (GRILL K8), jadi kelopak tidak pernah terbaca sebagai hati bonus ×10.
+export const SAVE_V = 2
 export interface Save {
   app: 'desa-kecil'
-  v: 1
+  v: typeof SAVE_V
   at: number
   keys: Record<string, string>
 }
@@ -41,10 +45,11 @@ export function takeSave(): Save {
     const v = localStorage.getItem(k)
     if (v !== null) keys[k] = v
   }
-  return { app: 'desa-kecil', v: 1, at: Date.now(), keys }
+  return { app: 'desa-kecil', v: SAVE_V, at: Date.now(), keys }
 }
 const stateIn = (raw: string | undefined) => (JSON.parse(raw ?? '{}').state ?? {}) as Record<string, unknown>
-export const progressOf = (s: Save) => stateIn(s.keys[GAME]) as Progress
+// migrate() yang SAMA dengan store.ts merge(): simpanan v1 dibandingkan dalam satuan v2 (GRILL T-b)
+export const progressOf = (s: Save) => migrate(stateIn(s.keys[GAME])) as Progress
 
 // ---------------------------------------------------------------------------
 // Baca & periksa. Simpanan rusak harus ditolak DI SINI: kalau lolos, game bisa macet tiap dibuka.
@@ -89,7 +94,11 @@ function checkGame(raw: Record<string, unknown>): Progress {
     (!p.isle || strings(p.isle.bugs ?? [])) &&
     (!p.kite || typeof (p.kite.motif ?? '') === 'string') &&
     // dunia harian Fase 1: kebun & lapak bunga
-    (!p.lapak || validLapak(p.lapak))
+    (!p.lapak || validLapak(p.lapak)) &&
+    // cozy v2: dompet kelopak & toko
+    [p.kelopak, p.earnedTotal, p.sv].every((n) => n === undefined || n >= 0) &&
+    (!p.wallet || validWallet(p.wallet)) &&
+    (!p.shop || Object.values(p.shop).every(validShop))
   if (!ok) throw new SaveError(BROKEN)
   try {
     if (p.orders?.roti) cakeText(p.orders.roti)
@@ -98,6 +107,24 @@ function checkGame(raw: Record<string, unknown>): Progress {
     throw new SaveError(BROKEN)
   }
   return p
+}
+const nonNeg = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0
+function validWallet(w: WalletSave) {
+  return (
+    [w.cap, w.sold, w.soft, w.part, w.bonus, w.bsoft, w.bpart, w.got, w.bank, w.thaw].every((n) => n === undefined || nonNeg(n)) &&
+    [w.day, w.thawDay, w.openDay].every((s) => s === undefined || typeof s === 'string') &&
+    (w.paid === undefined || strings(w.paid)) &&
+    (w.coupons === undefined || (Array.isArray(w.coupons) && w.coupons.every(nonNeg)))
+  )
+}
+function validShop(sh: ShopSave) {
+  return (
+    isObj(sh) &&
+    (sh.served === undefined || nonNeg(sh.served)) &&
+    (sh.regs === undefined || (isObj(sh.regs) && Object.values(sh.regs).every(nonNeg))) &&
+    (sh.decor === undefined || (isObj(sh.decor) && Object.values(sh.decor).every((v) => typeof v === 'string'))) &&
+    [sh.owned, sh.recipes].every((a) => a === undefined || strings(a))
+  )
 }
 function checkSettings(raw: Record<string, unknown>) {
   const like = useSettings.getInitialState()
@@ -110,7 +137,8 @@ export function checkSave(o: unknown): Save {
   // isi mentah kunci opb-v2 (disalin langsung dari browser versi lama) juga diterima
   if (isObj(o) && isObj(o.state) && !o.app) o = { app: 'desa-kecil', v: 1, at: Date.now(), keys: { [GAME]: JSON.stringify(o) } }
   if (!isObj(o) || o.app !== 'desa-kecil' || !isObj(o.keys) || typeof o.keys[GAME] !== 'string') throw new SaveError('ini bukan simpanan Desa Kecil.')
-  if (o.v !== 1) throw new SaveError('simpanan ini dari versi game yang lebih baru. muat ulang halamannya dulu, ya.')
+  // v1 (sebelum kelopak) tetap diterima: isinya dimigrasi saat dimuat (merge) dan saat dibandingkan (progressOf)
+  if (o.v !== 1 && o.v !== SAVE_V) throw new SaveError('simpanan ini dari versi game yang lebih baru. muat ulang halamannya dulu, ya.')
   const src = o.keys as Record<string, string>
   const keys: Save['keys'] = {}
   try {
@@ -121,7 +149,7 @@ export function checkSave(o: unknown): Save {
     throw new SaveError(BROKEN)
   }
   for (const k of LEGACY) if (typeof src[k] === 'string') keys[k] = src[k]
-  return { app: 'desa-kecil', v: 1, at: Number(o.at) || Date.now(), keys }
+  return { app: 'desa-kecil', v: SAVE_V, at: Number(o.at) || Date.now(), keys }
 }
 
 // Kode teks: DESA1.<sidik>.<base64url>. Sidiknya menangkap kode yang terpotong saat disalin.
@@ -159,9 +187,24 @@ export function parseSave(input: string): Save {
 // ---------------------------------------------------------------------------
 // Membandingkan dua simpanan
 
-function itemsOf(p: Progress) {
+// Barang & catatan yang bisa hilang kalau simpanan lain dipakai. Saldo TIDAK dibandingkan (bisa turun karena
+// belanja); yang dibandingkan barangnya sendiri + earnedTotal yang hanya naik (GRILL T-a).
+export function itemsOf(p: Progress) {
   const all = new Set<string>()
   const add = (kind: string, a: readonly (string | number)[] = []) => a.forEach((x) => all.add(`${kind}:${x}`))
+  add('milik', p.owned)
+  add('pasang', Object.entries(p.decor ?? {}).map(([k, v]) => `${k}:${v}`))
+  add('pakai', Object.entries(p.wear ?? {}).flatMap(([k, v]) => (v ? [`${k}:${v}`] : [])))
+  add('festival', p.fest?.held)
+  add('serangga', p.isle?.bugs)
+  add('fotominta', p.photo?.done)
+  add('kupon', p.wallet?.coupons)
+  for (const [id, sh] of Object.entries(p.shop ?? {})) {
+    add(`toko-${id}-dekor`, Object.entries(sh.decor ?? {}).map(([k, v]) => `${k}:${v}`))
+    add(`toko-${id}-milik`, sh.owned)
+    add(`toko-${id}-resep`, sh.recipes)
+    add(`toko-${id}-langganan`, Object.entries(sh.regs ?? {}).flatMap(([k, n]) => Array.from({ length: Math.max(0, Math.floor(n)) }, (_, i) => `${k}:${i + 1}`)))
+  }
   add('kode', p.solved)
   add('film', p.reels)
   add('hati', p.hearts)
@@ -180,7 +223,24 @@ function itemsOf(p: Progress) {
   if (p.errand === 'done') all.add('antar')
   return all
 }
-const numbersOf = (p: Progress) => [p.coins, p.orders?.total, p.arcade?.tangkap?.best, p.arcade?.tangkap?.plays, p.bondMax?.choco ?? p.bond?.choco, p.bondMax?.cotton ?? p.bond?.cotton, p.stats?.fish, p.daily?.best, p.daily?.days, p.lapak?.served, p.lapak?.harvested, p.lapak?.made, p.lapak?.boardDone].map((n) => n ?? 0)
+// Angka yang hanya naik. Saldo (coins / keping / kelopak) sengaja TIDAK di sini: belanja menurunkannya.
+const SHOP_IDS = ['bunga', 'roti'] // urutan tetap supaya posisi angka sama di dua simpanan
+export const numbersOf = (p: Progress) =>
+  [
+    p.earnedTotal,
+    p.orders?.total,
+    p.arcade?.tangkap?.best,
+    p.arcade?.tangkap?.plays,
+    p.bondMax?.choco ?? p.bond?.choco,
+    p.bondMax?.cotton ?? p.bond?.cotton,
+    p.stats?.fish,
+    p.daily?.best,
+    p.daily?.days,
+    p.lapak?.harvested,
+    p.lapak?.made,
+    p.lapak?.boardDone,
+    ...SHOP_IDS.map((id) => p.shop?.[id]?.served),
+  ].map((n) => n ?? 0)
 
 export const hasProgress = (s: Save) => itemsOf(progressOf(s)).size > 0 || numbersOf(progressOf(s)).some((n) => n > 0)
 
@@ -203,10 +263,10 @@ export function describe(s: Save): [string, string][] {
     ['Stiker', `${(p.stickers?.length ?? 0) + (p.extras?.length ?? 0)}`],
     ['Buku ikan', `${FISH.filter((f) => f.id in (p.fishBook ?? {})).length}/${FISH.length}`],
     ['Pesanan', `${p.orders?.total ?? 0}`],
-    ['Hati bonus', `${p.coins ?? 0}`],
+    ['Kelopak', `${p.kelopak ?? 0} ✿`],
     ['Rekor arcade', `${p.arcade?.tangkap?.best ?? 0}`],
     ['Hari main', `${p.daily?.days || p.daily?.best || 0} hari`],
-    ['Lapak bunga', p.lapak?.started ? `${p.lapak.served ?? 0} pelanggan · ${p.lapak.keping ?? 0} keping` : 'belum dibuka'],
+    ['Lapak bunga', p.lapak?.started ? `${p.shop?.bunga?.served ?? 0} pelanggan` : 'belum dibuka'],
   ]
 }
 

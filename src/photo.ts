@@ -5,6 +5,7 @@ import { dayKey, rngOf, shuffled } from './rng'
 import { earnExtra } from './stickers'
 import { useGame } from './store'
 import { festAdd } from './festival'
+import { earnBonus } from './econ'
 
 // C4 — Foto Kenangan (cozy): mode kamera di dunia 3D, 3 permintaan foto santai per hari (tanpa batas
 // waktu dalam hari itu, tanpa gagal: foto yang tidak cocok tetap masuk album), album, foto favorit dipajang.
@@ -108,6 +109,8 @@ export const usePhotoMode = create<{ on: boolean; snap: number; live: string[] }
 export const photoApi = { snap: () => usePhotoMode.setState((s) => ({ snap: s.snap + 1 })) }
 
 /** dipanggil world/Photo.tsx setelah gambar diambil. Mengembalikan permintaan yang baru terpenuhi. */
+// kelopak dari foto terakhir (0 = tidak ada / kantong bonus sudah lunak), dibaca world/Photo.tsx untuk toast
+export let photoPay = 0
 export function savePhoto(url: string, shot: Shot): string[] {
   const g = useGame.getState()
   const day = dayKey()
@@ -126,9 +129,9 @@ export function savePhoto(url: string, shot: Shot): string[] {
   const got = g.photo.got + fresh.length
   useGame.setState({ photo: { ...g.photo, n: g.photo.n + 1, done, got } })
   if (fresh.length) {
-    g.addCoins(fresh.length)
+    photoPay = earnBonus(10 * fresh.length) // kantong bonus: 10 ✿ per permintaan foto
     festAdd('foto')
-  }
+  } else photoPay = 0
   if (got >= 6) earnExtra('album')
   return fresh.map((r) => r.text)
 }

@@ -4,6 +4,7 @@ import { toast } from '../toast'
 import { snd } from '../audio'
 import { sfx } from '../sfx'
 import { earnExtra } from '../stickers'
+import { earnBonus } from '../econ'
 import { fishSpot } from '../fishdata'
 import { usePhotoMode } from '../photo'
 import { festAdd, festApi, festHeldThisWeek, festOpen, festReady, FEST_NEED, useFest } from '../festival'
@@ -137,9 +138,9 @@ export function isleInteract(id: IsleSpot) {
       if (!s.bugs.includes(b)) {
         const bugs = [...s.bugs, b]
         useGame.setState({ isle: { ...s, bugs } })
-        g.addCoins(1)
+        const pay = earnBonus(10)
         snd.sparkle()
-        setTimeout(() => toast(`catatan serangga baru: ${BUGS[b].name} (${bugs.length}/3) · +1 hati bonus`, 2800), 3300)
+        setTimeout(() => toast(`catatan serangga baru: ${BUGS[b].name} (${bugs.length}/3)${pay ? ` · +${pay} ✿` : ''}`, 2800), 3300)
         if (bugs.length >= 3) setTimeout(() => earnExtra('serangga'), 6200)
         else {
           const left = (Object.keys(BUGS) as BugId[]).filter((k) => !bugs.includes(k)).map((k) => `${BUGS[k].name} (${BUGS[k].when})`)
@@ -160,8 +161,8 @@ export function isleInteract(id: IsleSpot) {
       const s = isle(g)
       useGame.setState({ isle: { ...s, sat: s.sat + 1 } })
       if (s.sat === 0) {
-        g.addCoins(1)
-        setTimeout(() => toast('pertama kali duduk di bangku bukit · +1 hati bonus', 2600), 2800)
+        const pay = earnBonus(10)
+        setTimeout(() => toast(`pertama kali duduk di bangku bukit${pay ? ` · +${pay} ✿` : ''}`, 2600), 2800)
       }
       toast(daytime.v > 1.45 ? 'lampu mercusuar berputar pelan di atas laut malam ☾' : 'angin laut, bunyi cemara, dan pulau batu di kejauhan…', 2800)
       checkCemaraSticker()

@@ -1,5 +1,6 @@
 import { showBanner } from './banner'
-import { dayDiff, dayKey, pickOf, rngOf, shuffled } from './rng'
+import { bankMissions, earnBonus, earnChest, earnMission, MISSION, playDayGift } from './econ'
+import { clock, dayDiff, pickOf, rngOf, shuffled } from './rng'
 import { snd } from './audio'
 import { earnExtra, extrasLeft, randomExtra } from './stickers'
 import { DAILY0, useGame } from './store'
@@ -38,7 +39,8 @@ const always = () => true
 export const MISSIONS: Record<MissionId, Mission> = {
   ikan: { name: 'Tangkap 3 ikan', where: 'Kakek Laut · Pantai Selatan', goal: 3, icon: 'fish', glyph: '🐟', open: always },
   camilan: { name: 'Beri 2 camilan ke kucing', where: 'ketuk Choco atau Cotton, pilih camilan', goal: 2, icon: 'cat', glyph: '🐱', open: always },
-  arcade: { name: 'Main Tangkap Hati', where: 'Mesin Arcade di desa', goal: 1, icon: 'joystick', glyph: '🕹️', open: always },
+  // dibayar kelopak → cukup "main 1 ronde" (GRILL P1). Skor tetap rekor pribadi tanpa hadiah.
+  arcade: { name: 'Main 1 ronde Tangkap Hati', where: 'Mesin Arcade di desa', goal: 1, icon: 'joystick', glyph: '🕹️', open: always },
   pesanan: { name: 'Selesaikan 1 pesanan pelanggan', where: 'Pak Roti atau Bu Melati', goal: 1, icon: 'bag', glyph: '📦', open: (g) => g.errand === 'done' },
   buket: { name: 'Rangkai 1 buket', where: 'Toko Bunga Bu Melati', goal: 1, icon: 'flower', glyph: '💐', open: (g) => g.mochi === 'home' },
   kue: { name: 'Hias 1 kue', where: 'Dapur Pak Roti', goal: 1, icon: 'cake', glyph: '🎂', open: always },
@@ -47,7 +49,8 @@ export const MISSIONS: Record<MissionId, Mission> = {
   main: { name: 'Ajak Choco atau Cotton main', where: 'ketuk kucingnya, lalu lempar bola / benang', goal: 1, icon: 'cat', glyph: '🐱', open: always },
 }
 const POOL = Object.keys(MISSIONS) as MissionId[]
-export const missionName = (id: MissionId, d: DailyState) => (id === 'arcade' && d.beat > 0 ? `Arcade: lewati skor ${d.beat}` : MISSIONS[id].name)
+// (d tetap diterima supaya pemanggil lama tidak berubah; target skor "lewati kemarin" sudah dihapus)
+export const missionName = (id: MissionId, d?: DailyState) => (void d, MISSIONS[id].name)
 
 const order = (date: string) => shuffled(POOL, rngOf('misi-' + date))
 export const missionsFor = (date: string, g: G) =>
@@ -63,8 +66,10 @@ export const playDays = (d: DailyState) => d.days ?? 0
 export function ensureDaily() {
   const g = useGame.getState()
   const d = g.daily
-  const today = dayKey()
+  const today = clock.today()
   if (d.date !== today) {
+    if (d.date && dayDiff(d.date, today) < 0) return // jam dimundurkan: diam
+    bankMissions(d, today) // misi kemarin yang belum diambil terbawa (bukan hangus, GRILL P2)
     const a = g.arcade.tangkap
     useGame.setState({ daily: { ...DAILY0, date: today, ids: missionsFor(today, g), beat: a ? (a.day === today ? a.prev : a.dayBest) : 0, streak: d.streak, best: d.best, lastDate: d.lastDate, days: playDays(d) } })
     return
@@ -79,21 +84,22 @@ export function ensureDaily() {
 // ---------------------------------------------------------------------------
 // hadiah
 
+// Tiap misi selalu memberi 15 ✿ (+ bagian misi yang terbawa). Sebagian misi memberi bonus kecil di atasnya.
 type Reward = 'camilan' | 'koin' | 'stiker'
 export const REWARD: Record<Reward, { text: string; icon: IconName }> = {
-  camilan: { text: '2 camilan kucing', icon: 'fish' },
-  koin: { text: '1 hati bonus', icon: 'heart' },
-  stiker: { text: 'stiker acak', icon: 'star' },
+  camilan: { text: `${MISSION} ✿ + 2 camilan kucing`, icon: 'fish' },
+  koin: { text: `${MISSION} ✿`, icon: 'flower' },
+  stiker: { text: `${MISSION} ✿ + stiker acak`, icon: 'star' },
 }
 // sudah ditentukan tanggal, jadi bisa ditampilkan sebelum misinya selesai
 export function rewardOf(date: string, id: MissionId): Reward {
   return pickOf<Reward>(['camilan', 'koin', 'stiker'], rngOf(`hadiah-${date}-${id}`))
 }
-// beri satu stiker dari jenis itu; kalau koleksinya sudah lengkap, ganti hati bonus
-export function giveSticker(kind: 'harian' | 'langka', coins: number, seed: string): string {
+// beri satu stiker dari jenis itu; kalau koleksinya sudah lengkap: kantong bonus `fallback` ✿ (0 = tidak ada ganti)
+export function giveSticker(kind: 'harian' | 'langka', fallback: number, seed: string): string {
   if (!extrasLeft(kind)) {
-    useGame.getState().addCoins(coins)
-    return `${coins} hati bonus`
+    const n = fallback ? earnBonus(fallback) : 0
+    return n ? `+${n} ✿` : ''
   }
   const s = randomExtra(kind, rngOf(seed))
   earnExtra(s.id, true)
@@ -101,11 +107,14 @@ export function giveSticker(kind: 'harian' | 'langka', coins: number, seed: stri
 }
 function give(date: string, id: MissionId): string {
   const r = rewardOf(date, id)
-  const g = useGame.getState()
-  if (r === 'stiker') return giveSticker('harian', 2, `stiker-${date}-${id}`)
-  if (r === 'camilan') g.addTreat(2)
-  else g.addCoins(1)
-  return REWARD[r].text
+  const pay = earnMission()
+  const parts = pay ? [`+${pay} ✿`] : []
+  if (r === 'stiker') parts.push(giveSticker('harian', 0, `stiker-${date}-${id}`))
+  if (r === 'camilan') {
+    useGame.getState().addTreat(2)
+    parts.push('2 camilan kucing')
+  }
+  return parts.filter(Boolean).join(' · ') || 'terima kasih!'
 }
 
 // ---------------------------------------------------------------------------
@@ -124,14 +133,20 @@ export function progress(id: MissionId, n = 1) {
     return
   }
   const done = [...d.done, id]
-  const chest = done.length >= 3
+  // peti dibuka di 2/3 (GRILL P3): sesi pendek juga kebagian. Misi ke-3 tetap dibayar 15 ✿.
+  const chest = d.chest || done.length >= CHEST_AT
   useGame.setState({ daily: { ...d, prog, done, chest } })
   const got = give(d.date, id)
   showBanner(missionName(id, d), `hadiah: ${got}`, MISSIONS[id].glyph, 'misi selesai!')
   snd.sticker()
   markPlayDay()
-  if (chest) showBanner('3 dari 3 misi beres', `hadiah harian: ${giveSticker('langka', 3, `peti-${d.date}`)}`, '🎁', 'hadiah spesial!')
+  if (chest && !d.chest) {
+    const pay = earnChest()
+    const st = giveSticker('langka', 0, `peti-${d.date}`)
+    showBanner(`${CHEST_AT} dari 3 misi beres`, `hadiah peti: ${[pay ? `+${pay} ✿` : '', st].filter(Boolean).join(' · ') || 'terima kasih!'}`, '🎁', 'hadiah spesial!')
+  }
 }
+export const CHEST_AT = 2
 
 // Catat hari ini sebagai hari main (sekali per tanggal). Dipanggil saat misi selesai, panen, atau berjualan di lapak.
 // Jam perangkat dimundurkan (selisih negatif): tidak dihitung, dan tidak ada yang berkurang.
@@ -144,16 +159,12 @@ export function markPlayDay() {
   dayGift(days)
 }
 
-// Hari main ke-30: stiker emas besar (sekali). Tiap kelipatan 7: stiker emas, atau hati bonus kalau sudah punya.
+// Hari main ke-30: stiker emas besar (sekali). Tiap kelipatan 7: 100 ✿ + stiker emas (sekali). Hari 10/20/30/50: kupon.
 function dayGift(days: number) {
-  if (days >= 30 && earnExtra('emas30', true)) showBanner('Stiker Emas 30 Hari', `hari ke-${days} di desa, makasih sudah sering mampir!`, '👑', 'hari main')
-  else if (days % 7 === 0) {
-    if (earnExtra('emas7', true)) showBanner('Stiker Emas 7 Hari', `hari ke-${days} di desa`, '🏅', 'hari main')
-    else {
-      useGame.getState().addCoins(5)
-      showBanner(`Hari ke-${days} di desa`, 'hadiah: 5 hati bonus', '🌼', 'hari main')
-    }
-  } else if (days > 1) showBanner(`Hari ke-${days} di desa`, `${7 - (days % 7)} hari main lagi ada hadiah emas · tidak harus berturut-turut`, '🌼', 'hari main')
+  const pay = playDayGift(days)
+  if (days >= 30 && earnExtra('emas30', true)) showBanner('Stiker Emas 30 Hari', `hari ke-${days} di desa, makasih sudah sering mampir!${pay ? ` · +${pay} ✿` : ''}`, '👑', 'hari main')
+  else if (days % 7 === 0) showBanner(earnExtra('emas7', true) ? 'Stiker Emas 7 Hari' : `Hari ke-${days} di desa`, `hari ke-${days} di desa · hadiah: +${pay} ✿`, '🏅', 'hari main')
+  else if (days > 1) showBanner(`Hari ke-${days} di desa`, `${7 - (days % 7)} hari main lagi ada hadiah · tidak harus berturut-turut`, '🌼', 'hari main')
 }
 
 // Misi 'hati' saat 8 hati cerita sudah habis: satu hati harian muncul di salah satu tempatnya.

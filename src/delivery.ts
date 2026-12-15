@@ -7,7 +7,7 @@ import { useGame, type Delivery } from './store'
 //    pernah berkurang: bintang tetap dari kesabaran merangkai di dapur/toko.
 //  - Tidak ada timer. Kue/buket bergoyang saat belok tajam atau menabrak — cuma visual lucu;
 //    penerima hanya berkomentar lucu soal goyangannya, hadiahnya sama.
-//  - Hadiah mengantar sendiri: +1 hati bonus, ucapan khusus penerima, stiker setelah 5 antaran.
+//  - Hadiah mengantar sendiri: kantong bonus 10 ✿, ucapan khusus penerima, stiker setelah 5 antaran.
 
 export type Kind = Delivery['kind']
 // tujuan antar per penerima: [x, z, keterangan tempat]. Dek Rara & Mas Bima belum punya tokoh 3D → pintu rumahnya.

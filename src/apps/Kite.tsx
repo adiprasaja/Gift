@@ -4,6 +4,7 @@ import { useGame, KITE0 } from '../store'
 import { gameNow } from '../settings'
 import { earnExtra } from '../stickers'
 import { festAdd } from '../festival'
+import { earnBonus } from '../econ'
 import { dayKey } from '../rng'
 
 // C7 — Layang-layang Dek Bintang (Fase 4). Arah Galih: tanpa hukuman.
@@ -11,7 +12,7 @@ import { dayKey } from '../rng'
 //  lepas = ULUR senar: senar memanjang, layangan melayang ikut angin, tegang mereda
 //  Terlalu tegang → layangan turun pelan ke pasir, langsung bisa diterbangkan lagi. Hati kertas yang sudah
 //  terkumpul TIDAK hilang. Tidak ada waktu: terbang sampai pemain menekan "selesai".
-// Hadiah: 1 hati bonus tiap 4 hati kertas (maks 3 per hari), motif layangan (dipakai layangan Dek Bintang di pantai).
+// Hadiah: 10 ✿ (kantong bonus) tiap 4 hati kertas (maks 3 per hari), motif layangan (dipakai layangan Dek Bintang di pantai).
 
 const W = 480
 const H = 270
@@ -194,10 +195,10 @@ export default function Kite({ onClose }: { onClose: () => void }) {
     const total = k.total + s.got
     const newMotif = MOTIFS.find((m) => m.need > k.total && m.need <= total) ?? null
     useGame.setState({ kite: { ...k, total, best: Math.max(k.best, s.got), day: today, dayCoins: dayCoins + coins, plays: k.plays + 1 } })
-    if (coins) g.addCoins(coins)
+    const pay = coins ? earnBonus(coins * 10) : 0 // kantong bonus: 10 ✿ per 4 hati kertas (maks 3× per hari)
     const sticker = s.got >= 12 && earnExtra('layang12', true)
     if (s.got >= 3) festAdd('layang')
-    setResult({ got: s.got, coins, motif: newMotif, sticker })
+    setResult({ got: s.got, coins: pay, motif: newMotif, sticker })
     go('end')
     snd.fanfare()
   }
@@ -275,7 +276,7 @@ export default function Kite({ onClose }: { onClose: () => void }) {
         <div className="fish-card">
           <b>{result.got ? `${result.got} hati kertas!` : 'terbang santai'}</b>
           <p>
-            {result.coins ? `Dek Bintang membagi hadiahnya: +${result.coins} hati bonus ♥` : (kite.dayCoins >= 3 ? 'hati bonus dari layangan hari ini sudah penuh (3). besok lagi, ya!' : 'kumpulkan 4 hati kertas untuk 1 hati bonus')}
+            {result.coins ? `Dek Bintang membagi hadiahnya: +${result.coins} ✿` : result.got >= 4 ? 'terbangnya cantik! Dek Bintang ikut senang.' : 'kumpulkan 4 hati kertas, Dek Bintang suka membagi kelopak'}
           </p>
           {result.motif && <p className="fish-gift">motif baru terbuka: {result.motif.name}!</p>}
           {result.sticker && <p className="fish-gift">stiker baru: Layang Tinggi 🪁</p>}

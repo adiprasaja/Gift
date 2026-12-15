@@ -39,6 +39,9 @@ import {
   water,
   waterAll,
   WEATHER_NAME,
+  withShop,
+  AWAY_GIFT,
+  seedStock,
   type Customer,
   type News,
 } from '../lapak'
@@ -51,7 +54,12 @@ import { BouquetArt, FlowerIcon } from './Florist'
 // Panel 2D dunia harian (Fase 1). Semuanya tanpa waktu, tanpa gagal, tanpa barang hilang.
 // Panel ini menutupi layar → dunia 3D berhenti digambar (Stage `covered`).
 
-const useLapak = () => useGame((s) => s.lapak)
+// served/regs tinggal di shop.bunga (cozy v2): digabung di sini supaya panel tetap membaca L.served / L.regs
+const useLapak = () => {
+  const L = useGame((s) => s.lapak)
+  const b = useGame((s) => s.shop.bunga)
+  return useMemo(() => withShop(L, b), [L, b])
+}
 const seedName = (s: SeedId) => FARM_SEEDS[s].name
 
 // sekali per sesi lapak: menyalakan satu lentera festival (sama seperti kegiatan Pulau Cemara)
@@ -64,10 +72,12 @@ function onSold() {
   }
 }
 
-function Keping({ n }: { n: number }) {
+// saldo dompet kelopak ✿ (satu dompet untuk barang, cozy v2)
+function Kelopak() {
+  const n = useGame((s) => s.kelopak)
   return (
-    <span className="hr-keping" aria-label={`${n} keping`}>
-      <i aria-hidden />
+    <span className="hr-keping" aria-label={`${n} kelopak`}>
+      <i aria-hidden>✿</i>
       {n}
     </span>
   )
@@ -136,7 +146,7 @@ export function KebunPanel({ onClose }: { onClose: () => void }) {
         <span className="hr-chip">
           <Icon name="flower" size={16} /> Kebun Bukit Kincir
         </span>
-        <Keping n={L.keping} />
+        <Kelopak />
       </header>
       <div className="hr-acts">
         <button className="px-btn" disabled={!anyWater} onClick={() => (waterAll() ? (sfx('fx_pop', 0.4), toast('kebun sudah disiram · tumbuh lebih cepat hari ini', 2200)) : null)}>
@@ -180,18 +190,19 @@ export function KebunPanel({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <button className="hr-link" onClick={() => setShop((v) => !v)}>
-          {shop ? 'tutup kios bibit' : 'beli bibit di kios Mbak Sekar'}
+          {shop ? 'tutup kios bibit' : 'ambil bibit gratis di kios Mbak Sekar'}
         </button>
         {shop && (
           <div className="hr-buy">
             {SEED_IDS.map((s) => {
               const S = FARM_SEEDS[s]
               const locked = lvl < S.level
+              const full = (L.seeds[s] ?? 0) >= seedStock()
               return (
-                <button key={s} className="hr-buy-row" disabled={locked || L.keping < S.price} onClick={() => buySeed(s) && snd.pop()}>
+                <button key={s} className="hr-buy-row" disabled={locked || full} onClick={() => buySeed(s) && snd.pop()}>
                   <span>{S.name}</span>
                   <small>{locked ? `terbuka di level lapak ${S.level}` : `mekar dalam ${S.need === 2 ? '1-2' : '2-4'} hari · panen ${S.yield} tangkai`}</small>
-                  <Keping n={S.price} />
+                  <span className="hr-free">{full ? 'cukup dulu' : 'gratis'}</span>
                 </button>
               )
             })}
@@ -234,7 +245,7 @@ export function LapakPanel({ onClose }: { onClose: () => void }) {
           <Icon name="bag" size={16} /> Lapak Bunga · level {lvl}
           {next !== undefined && <small> · {L.served}/{next} pelanggan</small>}
         </span>
-        <Keping n={L.keping} />
+        <Kelopak />
       </header>
       <nav className="hr-tabs" role="tablist">
         {(
@@ -338,10 +349,10 @@ function Rangkai({ onSell }: { onSell: () => void }) {
         <h3>Ukuran</h3>
         <div className="hr-seg">
           <button className={!big ? 'on' : ''} onClick={() => setBig(false)}>
-            kecil · {STEMS.kecil} tangkai · {PRICE.kecil}
+            kecil · {STEMS.kecil} tangkai · {PRICE.kecil} ✿
           </button>
           <button className={big ? 'on' : ''} onClick={() => setBig(true)}>
-            besar · {STEMS.besar} tangkai · {PRICE.besar}
+            besar · {STEMS.besar} tangkai · {PRICE.besar} ✿
           </button>
         </div>
         <h3>Kertas & pita</h3>
@@ -388,7 +399,8 @@ function Jual({ onRangkai }: { onRangkai: () => void }) {
     sfx('fx_ting_1.26', 0.3)
     setPickFor(null)
     onSold()
-    let msg = `${c.who}: “makasih ya!” · +${r.pay} keping`
+    // setelah batas jualan hari ini: kelopak tidak pernah "+0", yang tampil kemajuan toko (tanpa kata "penuh")
+    let msg = `${c.who}: “makasih ya!” · ${r.pay ? `+${r.pay} ✿` : '+1 cap toko'}`
     if (r.card) msg += ` · kartu langganan ${r.card.n}/5`
     toast(msg, 2600)
     if (r.card?.gift) {
@@ -486,7 +498,7 @@ function Papan() {
           setPickFor(null)
           snd.sparkle()
           onSold()
-          toast(`pesanan papan selesai · +${r.pay} keping · +1 bibit ${seedName(r.seed).toLowerCase()}`, 3000)
+          toast(`pesanan papan selesai · ${r.pay ? `+${r.pay} ✿` : '+1 cap toko'} · +1 bibit ${seedName(r.seed).toLowerCase()}`, 3000)
         }}
       />
     </div>
@@ -531,7 +543,7 @@ export function KabarCard({ news, onClose }: { news: News; onClose: () => void }
   const R = REGULARS[news.visitor]
   const close = () => {
     seenNews(news)
-    if (news.away >= 3) setTimeout(() => toast('hadiah kecil karena sudah mampir lagi · +5 keping', 2600), 300)
+    if (news.away >= 3) setTimeout(() => toast(`hadiah kecil karena sudah mampir lagi · +${AWAY_GIFT} ✿`, 2600), 300)
     onClose()
   }
   return (

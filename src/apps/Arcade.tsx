@@ -131,7 +131,7 @@ export default function Arcade() {
       const newRec = g.recordArcade(GAME, { score: s, combo: bestStreak, level: lv + 1 })
       if (s >= 60) earn('arcade30')
       if (lv + 1 >= 5) earnExtra('arc5')
-      if (g.daily.beat ? s > g.daily.beat : life <= 0) progress('arcade')
+      if (life <= 0) progress('arcade') // misi = main 1 ronde sampai selesai, tanpa target skor (GRILL P1)
       return newRec
     }
     const hurt = (x: number, y: number, txt: string) => {
@@ -458,6 +458,6 @@ function RecordRow({ rec }: { rec: typeof ARC0 }) {
     </p>
   )
 }
-function MissionNote({ beat, done }: { beat: number; done: boolean }) {
-  return <p className={'arc-mission' + (done ? ' ok' : '')}>{done ? 'misi harian arcade selesai ✓' : beat ? `misi harian: lewati skor ${beat}` : 'misi harian: main satu ronde'}</p>
+function MissionNote({ done }: { beat?: number; done: boolean }) {
+  return <p className={'arc-mission' + (done ? ' ok' : '')}>{done ? 'misi harian arcade selesai ✓' : 'misi harian: main satu ronde'}</p>
 }

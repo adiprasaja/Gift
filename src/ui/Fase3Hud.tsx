@@ -38,7 +38,7 @@ export function DeliveryOffer() {
           {KIND[offer.kind]} untuk <b>{offer.who}</b> sudah jadi · tujuan: {place}
         </small>
       </div>
-      <p className="f3-note">Hadiah pesanan sudah kamu terima. Kalau diantar sendiri: +1 hati bonus &amp; ucapan dari penerima. Jalan kaki atau naik motor, tanpa batas waktu.</p>
+      <p className="f3-note">Hadiah pesanan sudah kamu terima. Kalau diantar sendiri: sedikit kelopak ✿ &amp; ucapan dari penerima. Jalan kaki atau naik motor, tanpa batas waktu.</p>
       <div className="cm-acts">
         <button className="on" onClick={take}>
           📦 antar sendiri

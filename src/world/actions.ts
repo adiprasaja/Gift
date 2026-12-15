@@ -21,6 +21,7 @@ import { destOf, offerDelivery, THANKS as DELIVER_THANKS, wobbleLine } from '../
 import { HEARTS, spotOf, TOYS, toysGot, type SpotId } from './layout'
 import { fishSpot } from '../fishdata'
 import { festAdd } from '../festival'
+import { earnBonus, earnSpecial } from '../econ'
 import { isIsle, isleInteract, isleLabel, isleLive, isleMarked } from './isle'
 import { harianInteract, harianLabel, harianLive, harianMarked, isHarian } from './harian'
 
@@ -389,14 +390,14 @@ export function noteBouquet(flower: string, paper: string) {
 const THANKS = ['Wah, persis seperti yang dipesan!', 'Cepat sekali! Pelanggannya pasti senang.', 'Cantiknya… langsung aku antar, ya.', 'Terima kasih! Tokoku jadi ramai berkat kamu.']
 export function finishOrder(shop: Shop, stars: number) {
   useGame.getState().show(null)
-  const coins = Math.max(1, Math.min(3, stars))
-  useGame.getState().addCoins(coins)
+  // pesanan khusus: 25-40 ✿, ikut batas jualan (PLAN 2b); hanya yang pertama per toko per hari dibayar penuh
+  const pay = earnSpecial(shop === 'roti' ? 'roti' : 'bunga', stars)
   festAdd('pesanan')
   const done = useGame.getState().orders[shop]
   nextOrder(shop)
   const { orders } = useGame.getState()
   // tiap pesanan ke-5 ada bonus stiker
-  const bonus = orders.total % 5 === 0 ? giveSticker('harian', 2, `pesanan-${orders.seed}-${orders.total}`) : null
+  const bonus = orders.total % 5 === 0 ? giveSticker('harian', 0, `pesanan-${orders.seed}-${orders.total}`) || null : null
   if (orders.total >= 5) earnExtra('order5')
   if (orders.total >= 25) earnExtra('order25')
   snd.fanfare()
@@ -408,7 +409,7 @@ export function finishOrder(shop: Shop, stars: number) {
     () =>
       say([
         [shop, pick(THANKS)],
-        ['narrator', `Kamu dapat ${coins} hati bonus${bonus ? ` dan ${bonus}` : ''}. (${orders.total} pesanan selesai)`],
+        ['narrator', `${pay ? `Kamu dapat ${pay} kelopak ✿${bonus ? ` dan ${bonus}` : ''}.` : bonus ? `Kamu dapat ${bonus}.` : 'Pelanggannya senang sekali, +1 cap toko.'} (${orders.total} pesanan selesai)`],
         [shop, `Eh, ada pesanan baru dari ${who}: ${next}. Mampir lagi kalau sempat, ya!`],
       ], () => {
         // C3: boleh diantar sendiri (opsional). Hadiah di atas sudah final, tidak bergantung pada antaran.
@@ -426,14 +427,14 @@ export function finishDelivery(peak: number) {
   const n = g.delivered + 1
   useGame.setState({ delivery: null, delivered: n })
   festAdd('antar')
-  g.addCoins(1)
+  const pay = earnBonus(10)
   snd.fanfare()
   const [x, z] = destOf(d.who)
   burst(x, 1, z)
   if (n >= 5) earnExtra('antar5')
   say([
     ['narrator', DELIVER_THANKS[d.who] ?? `${d.who} senang sekali menerima pesanannya!`],
-    ['narrator', `${wobbleLine(d.kind, peak)} · +1 hati bonus (${n} kali mengantar sendiri)`],
+    ['narrator', `${wobbleLine(d.kind, peak)}${pay ? ` · +${pay} ✿` : ''} (${n} kali mengantar sendiri)`],
   ])
 }
 export function giveToPost() {

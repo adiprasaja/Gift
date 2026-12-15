@@ -1,12 +1,12 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { snd } from '../audio'
 import { BOND_GIFTS, giftOpen, giftsOpen } from '../bond'
 import { FLOWERS } from '../content'
-import { giveSticker, MISSIONS, missionName, REWARD, rewardOf, playDays } from '../daily'
+import { CHEST, spend } from '../econ'
+import { CHEST_AT, giveSticker, MISSIONS, missionName, REWARD, rewardOf, playDays } from '../daily'
 import { angler, FISH, fishKinds, fishOdds, RARITY, spOf, type Rarity } from '../fishdata'
 import { bouquetText, cakeText, ordersOpen, takeOrder, type Shop } from '../orders'
 import { CAKE_KINDS, PAPERS } from '../recipes'
-import { untilMidnight } from '../rng'
 import { EXTRAS, extrasLeft, STICKERS, type Sticker } from '../stickers'
 import { useGame } from '../store'
 import { toast } from '../toast'
@@ -26,11 +26,7 @@ const Bar = ({ v }: { v: number }) => (
 // ---------------------------------------------------------------- misi harian
 export function MisiPage() {
   const d = useGame((s) => s.daily)
-  const [left, setLeft] = useState(() => untilMidnight())
-  useEffect(() => {
-    const id = setInterval(() => setLeft(untilMidnight()), 10000)
-    return () => clearInterval(id)
-  }, [])
+  // tanpa hitung mundur (cozy v2): misi yang belum selesai tidak hangus, nilainya terbawa ke hari berikutnya
   useEffect(() => {
     if (!d.seen) useGame.setState((s) => ({ daily: { ...s.daily, seen: true } }))
   }, [d.seen, d.date])
@@ -40,9 +36,7 @@ export function MisiPage() {
     <div className="jp">
       <p className="jp-lead">
         <b>Misi hari ini</b>
-        <span>
-          misi baru dalam <b>{left}</b>
-        </span>
+        <span>santai saja, yang belum selesai terbawa ke besok</span>
       </p>
       <ul className="ms-list">
         {d.ids.map((id) => {
@@ -76,8 +70,8 @@ export function MisiPage() {
       <div className={'ms-chest' + (d.chest ? ' ok' : '')}>
         <Icon name="gift" size={30} />
         <div>
-          <b>{d.chest ? 'Hadiah 3/3 sudah diambil!' : `Selesaikan semuanya (${d.done.length}/3)`}</b>
-          <span>{d.chest ? 'sampai ketemu di misi besok, ya' : extrasLeft('langka') ? 'hadiah: 1 stiker langka' : 'hadiah: 3 hati bonus'}</span>
+          <b>{d.chest ? 'Peti hari ini sudah dibuka!' : `Selesaikan ${CHEST_AT} misi (${d.done.length}/${CHEST_AT})`}</b>
+          <span>{d.chest ? 'misi yang belum selesai tetap ada nilainya besok, ya' : `hadiah: ${CHEST} ✿${extrasLeft('langka') ? ' + 1 stiker langka' : ''}`}</span>
         </div>
       </div>
       <section className="ms-streak">
@@ -93,7 +87,7 @@ export function MisiPage() {
             </span>
           ))}
         </div>
-        <p>tiap hari kamu mampir (selesai misi, panen, atau berjualan) tercatat. tidak harus berturut-turut dan tidak pernah berkurang. tiap 7 hari main ada hadiah emas.</p>
+        <p>tiap hari kamu mampir (selesai misi, panen, atau berjualan) tercatat. tidak harus berturut-turut dan tidak pernah berkurang. tiap 7 hari main ada hadiah 100 ✿.</p>
       </section>
     </div>
   )
@@ -174,7 +168,7 @@ export function PesananPage() {
         <h3>
           {place} {on && <small>sedang kamu kerjakan</small>}
         </h3>
-        <OrderCard who={who} text={text} icon={icon} note={on ? `datangi ${shop === 'roti' ? 'Pak Roti' : 'Bu Melati'} untuk membuatnya` : 'hadiah: 1 sampai 3 hati bonus'} onTake={on ? undefined : () => takeOrder(shop)} />
+        <OrderCard who={who} text={text} icon={icon} note={on ? `datangi ${shop === 'roti' ? 'Pak Roti' : 'Bu Melati'} untuk membuatnya` : 'hadiah: 25-40 ✿ (pesanan pertama hari ini di toko itu)'} onTake={on ? undefined : () => takeOrder(shop)} />
         {on && (
           <button className="px-btn od-drop" onClick={() => takeOrder(null)}>
             nanti saja
@@ -233,12 +227,12 @@ export function KoleksiPage() {
   ]
   const all = rows.reduce((s, r) => s + r.n / r.of, 0) / rows.length
   const buy = (cost: number, what: 'camilan' | 'stiker') => {
-    if (g.coins < cost) return
-    g.addCoins(-cost)
+    if (what === 'stiker' && !extrasLeft('harian')) return
+    if (!spend(cost)) return
     if (what === 'camilan') {
       g.addTreat(2)
       toast('dapat 2 camilan kucing')
-    } else toast(`dapat ${giveSticker('harian', cost, `tukar-${Date.now()}`)}`)
+    } else toast(`dapat ${giveSticker('harian', 0, `tukar-${Date.now()}`)}`)
     snd.sticker()
   }
   return (
@@ -283,16 +277,16 @@ export function KoleksiPage() {
       <section className="kl-coins">
         <h3>
           <span>
-            <Icon name="heart" size={18} /> Hati bonus
+            <span aria-hidden>✿</span> Kelopak
           </span>
-          <small>punya {g.coins}</small>
+          <small>punya {g.kelopak}</small>
         </h3>
         <div>
-          <button className="px-btn" disabled={g.coins < 2} onClick={() => buy(2, 'camilan')}>
-            2 hati → 2 camilan
+          <button className="px-btn" disabled={g.kelopak < 20} onClick={() => buy(20, 'camilan')}>
+            20 ✿ → 2 camilan
           </button>
-          <button className="px-btn" disabled={g.coins < 8 || !extrasLeft('harian')} onClick={() => buy(8, 'stiker')}>
-            {extrasLeft('harian') ? '8 hati → 1 stiker' : 'stiker acak sudah lengkap'}
+          <button className="px-btn" disabled={g.kelopak < 80 || !extrasLeft('harian')} onClick={() => buy(80, 'stiker')}>
+            {extrasLeft('harian') ? '80 ✿ → 1 stiker' : 'stiker acak sudah lengkap'}
           </button>
         </div>
       </section>
