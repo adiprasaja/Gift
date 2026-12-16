@@ -415,7 +415,7 @@ const BODY: Record<Build, Body> = {
   elder: { head: 0.2, chest: 0.124, waist: 0.128, pelvis: 0.122, arm: 0.041, leg: 0.05, legLen: 0.2, torso: 0.18, hunch: 0.17 },
 }
 
-type Mat = 'lace' | 'skirt' | 'frill' | 'gem' | 'pearl' | 'bodice' | 'skin' | 'hair' | 'hairD' | 'top' | 'bottom' | 'shoes' | 'accent' | 'white' | 'apron' | 'hat' | 'hatBand' | 'beard'
+type Mat = 'lace' | 'skirt' | 'frill' | 'gem' | 'pearl' | 'bodice' | 'skin' | 'hair' | 'hairD' | 'top' | 'bottom' | 'shoes' | 'accent' | 'white' | 'apron' | 'hat' | 'hatBand' | 'beard' | 'item' | 'leaf'
 interface Part {
   g: THREE.BufferGeometry
   m: Mat
@@ -437,9 +437,11 @@ function defaultRig(look: Look): Rig {
   return look.dress ? { build: 'girl', height: 1.34, lashes: true } : { build: 'boy', height: 1.4 }
 }
 
+// kunci BENTUK (tanpa warna): gaya rambut, gaun, aksesori, rig, siluet gaun lemari (Fase 5b)
+const shapeKey = (look: Look, rig: Rig) => JSON.stringify([look.hairStyle, look.dress, look.acc, rig, look.gown ?? ''])
 const planCache = new Map<string, Plan>()
 function plan(look: Look, rig: Rig): Plan {
-  const key = JSON.stringify([look.hairStyle, look.dress, look.acc, rig])
+  const key = shapeKey(look, rig)
   const hit = planCache.get(key)
   if (hit) return hit
   const H = rig.height ?? 1.32
@@ -472,7 +474,38 @@ function plan(look: Look, rig: Rig): Plan {
   // --- panggul / celana: mangkuk bulat
   const pants = lathe([[rP * 0.55, -0.07 * H], [rP * 0.95, -0.045 * H], [rP, 0], [rW * 1.0, W0 + 0.01 * H], [rW * 0.97, W0 + 0.03 * H]], 24)
   P.hips.push({ g: flat(pants, 0.86), m: look.dress ? 'skin' : 'bottom', ink: !look.dress })
-  if (look.dress && princess) {
+  const picnic = princess && look.gown === 'picnic'
+  if (look.dress && picnic) {
+    // Fase 5b Gaun Piknik: siluet baru selutut — rok A mengembang dengan lipatan lembut + satu renda di tepi,
+    // pita pinggang dengan simpul samping (bukan simpul besar belakang), kaus kaki putih terlihat di bawahnya.
+    const len = hipY * 0.6
+    const skirt = lathe([[rW * 1.02, W0 + 0.03 * H], [rW * 1.12, W0], [rP * 1.3, -0.04 * H], [rP * 1.62, -len * 0.62], [rP * 1.8, -len + 0.012 * H], [rP * 1.82, -len]], LITE ? 32 : 44, false, false, 3)
+    const fold = (v: THREE.Vector3) => {
+      const t = THREE.MathUtils.clamp(-v.y / len, 0, 1.05)
+      const k = 1 + 0.08 * (1 - 2 * Math.pow(Math.abs(Math.sin(Math.atan2(v.x, v.z) * 4 + 0.3)), 0.7)) * t
+      v.x *= k
+      v.z *= k
+    }
+    deform(skirt, fold)
+    const suv = skirt.attributes.uv as THREE.BufferAttribute
+    for (let i = 0; i < suv.count; i++) suv.setX(i, suv.getX(i) * 8)
+    P.skirt.push({ g: flat(skirt, 0.92), m: 'skirt', ink: true })
+    const ruffle = laceBand([[rP * 1.98, -len - 0.006 * H], [rP * 1.9, -len + 0.022 * H], [rP * 1.78, -len + 0.05 * H]], 22, LITE ? 44 : 88)
+    deform(ruffle, fold)
+    P.skirt.push({ g: flat(ruffle, 0.92), m: 'lace' })
+    const sash = new THREE.TorusGeometry(rW * 1.1, rW * 0.1, 8, 36)
+    sash.rotateX(Math.PI / 2)
+    sash.scale(1, 1, 0.88)
+    sash.translate(0, W0 + 0.015 * H, 0)
+    P.hips.push({ g: sash, m: 'accent', ink: true })
+    for (const sd of [-1, 1]) {
+      const loop = new THREE.SphereGeometry(1, 12, 8)
+      loop.scale(rW * 0.3, rW * 0.2, rW * 0.1)
+      loop.rotateZ(sd * 0.4)
+      loop.translate(rW * 0.55 + sd * rW * 0.24, W0 + 0.02 * H, rW * 0.86)
+      P.hips.push({ g: loop, m: 'accent', ink: true })
+    }
+  } else if (look.dress && princess) {
     // gaun putri: lonceng sampai mata kaki, berlipat lembut, dua lapis tule di bawah
     const floor = hipY - ankle * 0.7
     const gown = lathe([[rW * 1.02, W0 + 0.03 * H], [rW * 1.14, W0], [rP * 1.35, -0.04 * H], [rP * 1.75, -floor * 0.55], [rP * 2.05, -floor + 0.03 * H], [rP * 2.1, -floor]], LITE ? 40 : 56, false, false, 3)
@@ -786,6 +819,101 @@ function plan(look: Look, rig: Rig): Plan {
     gem.translate(0, ty + 0.09, tr + 0.07)
     P.head.push({ g: toHead(gem), m: 'gem' })
   }
+  // --- Fase 5b: aksesori kepala lemari (satu sekaligus, menggantikan tiara). Koordinat satuan kepala: pusat kepala
+  // di (0,0,0), permukaan rambut bob ±1,15-1,2. Warna = look.item (Mat 'item'); daun = Mat 'leaf'.
+  if (acc.includes('headband')) {
+    const band = new THREE.TorusGeometry(1.16, 0.075, 8, 40, Math.PI)
+    band.scale(1, 1, 0.9)
+    band.rotateX(0.42)
+    band.translate(0, -0.02, 0.02)
+    P.head.push({ g: toHead(band), m: 'item', ink: true })
+    // pita kecil di sisi kiri bando
+    const at = new THREE.Vector3(-0.72, 0.86, 0.42)
+    for (const sd of [-1, 1]) {
+      const loop = new THREE.SphereGeometry(1, 12, 10)
+      loop.scale(0.2, 0.13, 0.07)
+      loop.rotateZ(sd * 0.35)
+      loop.translate(sd * 0.17, 0, 0)
+      loop.rotateY(-0.55)
+      loop.rotateZ(0.55)
+      loop.translate(at.x, at.y, at.z)
+      P.head.push({ g: toHead(loop), m: 'item', ink: true })
+    }
+    const knot = new THREE.SphereGeometry(0.07, 10, 8)
+    knot.translate(at.x, at.y, at.z + 0.02)
+    P.head.push({ g: toHead(knot), m: 'pearl' })
+  }
+  if (acc.includes('clip')) {
+    // jepit bintang di atas pelipis kanan (dua jepit kecil bertumpuk)
+    const star = new THREE.Shape()
+    for (let i = 0; i < 10; i++) {
+      const a = Math.PI / 2 + (i * Math.PI) / 5
+      const r = i % 2 ? 0.1 : 0.24
+      if (i) star.lineTo(Math.cos(a) * r, Math.sin(a) * r)
+      else star.moveTo(Math.cos(a) * r, Math.sin(a) * r)
+    }
+    for (const [az, th, k] of [[0.62, 0.72, 1], [0.92, 0.95, 0.72]] as const) {
+      const g = new THREE.ExtrudeGeometry(star, { depth: 0.07, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 1 })
+      g.translate(0, 0, -0.035)
+      g.scale(k, k, 1)
+      const n = dirOn(az, th)
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n))
+      g.translate(n.x * 1.17, n.y * 1.17, n.z * 1.17)
+      P.head.push({ g: toHead(g), m: 'item', ink: true })
+    }
+  }
+  if (acc.includes('flowercrown')) {
+    // mahkota bunga: 9 bunga kecil (kelopak bergantian warna item/krem) + daun, melingkar miring di atas poni
+    const N = 9
+    for (let i = 0; i < N; i++) {
+      const az = (i / N) * Math.PI * 2
+      const n = dirOn(az, 0.62 + 0.12 * Math.cos(az)) // depan sedikit lebih rendah (di atas poni)
+      const c = n.clone().multiplyScalar(1.17)
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n)
+      const r = i % 3 === 0 ? 0.13 : 0.105
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + i
+        const petal = new THREE.SphereGeometry(1, 8, 6)
+        petal.scale(r * 0.62, r * 0.62, r * 0.3)
+        petal.translate(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72, 0)
+        petal.applyQuaternion(q)
+        petal.translate(c.x, c.y, c.z)
+        P.head.push({ g: toHead(petal), m: i % 2 ? 'pearl' : 'item', ink: k === 0 })
+      }
+      const mid = new THREE.SphereGeometry(r * 0.38, 8, 6)
+      mid.applyQuaternion(q)
+      mid.translate(c.x + n.x * 0.03, c.y + n.y * 0.03, c.z + n.z * 0.03)
+      P.head.push({ g: toHead(mid), m: 'hat' })
+      const b = az + Math.PI / N
+      const ln = dirOn(b, 0.62 + 0.12 * Math.cos(b))
+      const leaf = new THREE.SphereGeometry(1, 8, 6)
+      leaf.scale(0.11, 0.045, 0.05)
+      leaf.rotateY(b + Math.PI / 2)
+      leaf.translate(ln.x * 1.15, ln.y * 1.15, ln.z * 1.15)
+      P.head.push({ g: toHead(leaf), m: 'leaf' })
+    }
+  }
+  if (acc.includes('strawhat')) {
+    // topi jerami bertepi lebar, sedikit miring ke belakang supaya wajah & poni tetap terlihat; pita warna item
+    const hat = (g: THREE.BufferGeometry) => {
+      g.rotateX(-0.2)
+      g.translate(0, 0.06, -0.06)
+      return toHead(g)
+    }
+    P.head.push({ g: hat(lathe([[2.0, 0.5], [1.96, 0.55], [1.62, 0.6], [1.12, 0.66]], 36, false, false)), m: 'hat', ink: true })
+    P.head.push({ g: hat(lathe([[1.15, 0.6], [1.13, 0.95], [1.0, 1.28], [0.55, 1.4], [0.02, 1.42]], 30, false, true)), m: 'hat', ink: true })
+    const bandG = new THREE.CylinderGeometry(1.145, 1.15, 0.2, 30, 1, true)
+    bandG.translate(0, 0.76, 0)
+    P.head.push({ g: hat(bandG), m: 'item' })
+    // simpul pita di sisi kanan
+    for (const sd of [-1, 1]) {
+      const tail = new THREE.SphereGeometry(1, 10, 8)
+      tail.scale(0.22, 0.12, 0.06)
+      tail.rotateZ(sd * 0.5)
+      tail.translate(0.95 + sd * 0.0, 0.76 + sd * 0.1, 0.62)
+      P.head.push({ g: hat(tail), m: 'item', ink: true })
+    }
+  }
   if (acc.includes('necklace')) {
     const ring = new THREE.TorusGeometry(rC * 0.5, rC * 0.035, 6, 28)
     ring.rotateX(Math.PI / 2 + 0.3)
@@ -846,6 +974,12 @@ function plan(look: Look, rig: Rig): Plan {
     }
     const shin = taper(rL * 0.92, rL * 0.82, sl, 14)
     P[kn].push({ g: shin, m: rig.shorts ? 'skin' : legBottom, ink: true })
+    if (picnic) {
+      // kaus kaki putih selutut (Gaun Piknik): kaki tidak lagi tersembunyi rok panjang
+      const sock = taper(rL * 0.98, rL * 0.88, sl * 0.7, 14)
+      sock.translate(0, -sl * 0.3, 0)
+      P[kn].push({ g: sock, m: 'white' })
+    }
     const shoe = new THREE.SphereGeometry(1, 14, 10)
     deform(shoe, (v) => {
       if (v.y < -0.2) v.y = -0.2 - (v.y + 0.2) * 0.25 // alas datar
@@ -861,9 +995,10 @@ function plan(look: Look, rig: Rig): Plan {
   // --- aksesori badan
   if (acc.includes('apron')) {
     const top = W0 + T * 0.72
-    const bot = look.dress ? -0.15 * H : -0.07 * H
-    const rb = look.dress ? rP * 1.6 : rP * 1.12
-    const apron = new THREE.CylinderGeometry(rW * 1.1 * belly, rb, top - bot, 22, 1, true, -0.85, 1.7)
+    // Putri (celemek toko, Fase 5b): di luar korset & rok lonceng supaya tidak tenggelam di gaun
+    const bot = princess ? (picnic ? -hipY * 0.5 : -0.17 * H) : look.dress ? -0.15 * H : -0.07 * H
+    const rb = princess ? rP * (picnic ? 1.78 : 1.72) : look.dress ? rP * 1.6 : rP * 1.12
+    const apron = new THREE.CylinderGeometry(princess ? rC * 1.12 : rW * 1.1 * belly, rb, top - bot, 22, 1, true, -0.85, 1.7)
     apron.scale(1, 1, 0.9)
     apron.translate(0, (top + bot) / 2, 0)
     P.hips.push({ g: apron, m: 'apron', ink: true })
@@ -1011,7 +1146,9 @@ export function buildDoll(look: Look, rig: Rig, pl: Plan) {
       shoes: toonClean(look.shoes),
       accent: toon2(look.accent ?? '#f3eee4'),
       white: toonClean('#fbf7f0'),
-      apron: toon2(look.accent ?? '#f6efe0'),
+      apron: toon2(look.apron ?? look.accent ?? '#f6efe0'),
+      item: toon2(look.item ?? '#ff9cbc'),
+      leaf: toon2('#8dbb74'),
       hat: toon2('#d9b779'),
       hatBand: toonClean('#a8553f'),
       beard: toonClean('#f4efe6'),
@@ -1026,7 +1163,7 @@ export function buildDoll(look: Look, rig: Rig, pl: Plan) {
       J[j] = g
     }
     for (const j of JOINTS) (pl.parent[j] === 'root' ? root : J[pl.parent[j] as Joint]).add(J[j])
-    const key = JSON.stringify([look.hairStyle, look.dress, look.acc, rig])
+    const key = shapeKey(look, rig)
     const mkeys: string[] = []
     for (const j of JOINTS) {
       if (!pl.parts[j].length) continue

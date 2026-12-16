@@ -3,7 +3,8 @@ import { showBanner } from './banner'
 
 // Hadiah kedekatan kucing: tiap level (1..5) membuka satu hadiah.
 // Level 1, 3, 5 = aksesori yang bisa dipakai kucing; level 2, 4 = pose baru di Photobooth.
-export type WearId = 'pita' | 'koki' | 'mahkota' | 'bunga' | 'pesta' | 'rangkai'
+// 'lonceng' | 'syal' | 'dasi' = aksesori leher dari lemari (Fase 5b, dibeli). Slot tetap SATU per kucing.
+export type WearId = 'pita' | 'koki' | 'mahkota' | 'bunga' | 'pesta' | 'rangkai' | 'lonceng' | 'syal' | 'dasi'
 export type PoseId = 'intip' | 'telinga' | 'peluk' | 'duo'
 export interface BondGift {
   cat: CatId

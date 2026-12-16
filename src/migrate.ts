@@ -22,6 +22,10 @@ export interface ShopSave {
   decor: Record<string, string> // slot dekor toko → pilihan terpasang (Fase 4)
   owned: string[] // dekor toko yang sudah dibeli: 'slot:pilihan' (Fase 4)
   recipes: string[] // resep yang sudah terbuka (Fase 3)
+  // --- Toko Roti (Fase 5a). Toko Bunga memakai lapak.shelf (bentuk simpanan lama), jadi field ini hanya di shop.roti.
+  stock?: { f: string; big: false; stars: number; top: string; fresh?: boolean }[] // etalase roti (tidak pernah basi)
+  oven?: ({ f: string; fresh: boolean; left: number } | null)[] // 4 slot oven; left 0 = matang & tetap hangat
+  flour?: number // sak tepung kincir (roti ★ segar)
 }
 export const SHOP0: ShopSave = { served: 0, regs: {}, decor: {}, owned: [], recipes: [] }
 
@@ -44,6 +48,15 @@ export interface WalletSave {
   coupons: number[] // kupon hari main yang sudah diberikan (10/20/30/50)
 }
 export const WALLET0: WalletSave = { day: '', cap: 100, sold: 0, soft: 0, part: 0, bonus: 0, bsoft: 0, bpart: 0, got: 0, paid: [], bank: 0, thaw: 0, thawDay: '', openDay: '', opened: false, coupons: [] }
+
+// Lemari Putri + barang kucing (Fase 5b, lemari.ts). Simpanan lama tanpa field ini = LEMARI0 (gaun cerita, kosong).
+export interface LemariSave {
+  owned: string[] // id barang lemari yang sudah dibeli (lemari.ts ITEMS)
+  wear: { gaun: string; kepala: string; bawa: string } // yang dipakai Putri di luar cerita
+  wish: string // satu barang incaran ('' = tidak ada). TANPA tanggal / hitungan hari.
+  salmon: number // camilan salmon yang tersisa
+}
+export const LEMARI0: LemariSave = { owned: [], wear: { gaun: 'cerita', kepala: 'tiara', bawa: '' }, wish: '', salmon: 0 }
 
 type Raw = Record<string, unknown>
 const isObj = (v: unknown): v is Raw => !!v && typeof v === 'object' && !Array.isArray(v)

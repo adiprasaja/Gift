@@ -5,6 +5,7 @@ import { cozyApi } from '../cozy'
 import { useGame } from '../store'
 import { useDialog } from '../dialog'
 import { BOND_GIFTS, giftOpen, type WearId } from '../bond'
+import { catOwnedWear, catWear, itemOf } from '../lemari'
 
 const INFO = {
   choco: { name: 'Choco', sub: 'kucing oren, teman jalanmu', play: 'lempar bola', color: '#e08a2e' },
@@ -20,6 +21,7 @@ export default function CatMenu() {
   const treats = useGame((s) => s.treats)
   const max = useGame((s) => s.bondMax)
   const wear = useGame((s) => (cat ? s.wear[cat] : null))
+  const lemari = useGame((s) => s.lemari)
   const phase = useGame((s) => s.phase)
   // pindah adegan: menu ditutup
   useEffect(() => closeCatMenu(), [phase])
@@ -30,7 +32,9 @@ export default function CatMenu() {
   const i = INFO[cat]
   const lvl = Math.floor(bond)
   const accs = BOND_GIFTS.filter((g) => g.cat === cat && g.kind === 'acc')
-  const put = (id: WearId | null) => useGame.setState((s) => ({ wear: { ...s.wear, [cat]: id } }))
+  // SATU aksesori per kucing: hadiah bond & aksesori leher lemari berbagi slot yang sama
+  const put = (id: WearId | null) => catWear(cat, id)
+  const bought = catOwnedWear(lemari)
   return (
     <motion.div className="cat-menu" initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} role="dialog" aria-label={`main dengan ${i.name}`}>
       <div className="cm-head">
@@ -63,6 +67,11 @@ export default function CatMenu() {
         <button disabled={busy || bond < 4} onClick={() => catDo(cat, 'roll')} title={bond < 4 ? 'butuh kedekatan 4♥' : ''}>
           {bond < 4 ? '🔒 ' : ''}guling!
         </button>
+        {lemari.salmon > 0 && (
+          <button disabled={busy} onClick={() => catDo(cat, 'salmon')}>
+            salmon <em>{lemari.salmon}</em>
+          </button>
+        )}
         {hideOpen && (
           <button
             disabled={busy}
@@ -82,6 +91,14 @@ export default function CatMenu() {
           return (
             <button key={g.id} className={on ? 'on' : ''} disabled={!open} aria-pressed={on} onClick={() => put(on ? null : (g.id as WearId))}>
               {open ? g.name : `🔒 bond ${g.lvl}♥`}
+            </button>
+          )
+        })}
+        {bought.map((w) => {
+          const on = wear === w
+          return (
+            <button key={w} className={on ? 'on' : ''} aria-pressed={on} onClick={() => put(on ? null : w)}>
+              {itemOf(`kucing:${w}`)?.name}
             </button>
           )
         })}

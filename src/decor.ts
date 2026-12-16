@@ -69,7 +69,7 @@ export const SLOTS: DecorSlot[] = [
   },
   {
     id: 'mainan', scene: 'room', name: 'Mainan kucing', where: 'belakang sofa, dekat kasur', def: 'kosong',
-    opts: [NONE, { id: 'benang', name: 'Bola benang', price: 50, sw: ['#ff8fab'] }, { id: 'tikus', name: 'Tikus mainan', price: 60, sw: ['#c9c2d6'] }, { id: 'terowongan', name: 'Terowongan', price: 120, sw: ['#8ecae6'] }],
+    opts: [NONE, { id: 'benang', name: 'Bola benang', price: 50, sw: ['#ff8fab'] }, { id: 'tikus', name: 'Tikus mainan', price: 60, sw: ['#c9c2d6'] }, { id: 'terowongan', name: 'Terowongan', price: 120, sw: ['#8ecae6'] }, { id: 'kardus', name: 'Kardus', price: 150, sw: ['#c9995f'] }],
   },
   {
     id: 'rak', scene: 'room', name: 'Rak dinding', where: 'dinding kanan, antara jendela & pintu', def: 'kosong',

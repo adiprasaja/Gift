@@ -5,7 +5,7 @@ import type { BondMax, WearId } from './bond'
 import type { DailyState } from './daily'
 import { legacyBook, type FishBook } from './fishdata'
 import type { Orders } from './orders'
-import { migrate, SHOP0, SV, WALLET0, type ShopSave, type WalletSave } from './migrate'
+import { LEMARI0, migrate, SHOP0, SV, WALLET0, type LemariSave, type ShopSave, type WalletSave } from './migrate'
 import { dayKey } from './rng'
 import type { MenuId } from './shopData'
 
@@ -207,6 +207,7 @@ interface Game {
   earnedTotal: number // ✿ yang pernah didapat, HANYA naik (pembanding progres cloud, pengganti saldo)
   wallet: WalletSave // batas harian lunak, misi terbawa, pencairan keping lama, surat pembuka, kupon
   shop: Record<string, ShopSave> // toko v2 (bunga, nanti roti): pelanggan, langganan, dekor, resep
+  lemari: LemariSave // Fase 5b: lemari Putri + barang kucing (lemari.ts)
   go: (phase: Phase) => void
   open: (id: EvidenceId) => void
   solve: () => void
@@ -273,6 +274,7 @@ export const useGame = create<Game>()(
       earnedTotal: 0,
       wallet: WALLET0,
       shop: { bunga: SHOP0 },
+      lemari: LEMARI0,
       go:(phase) => set({ phase, overlay: null }),
       open: (id) => set({ active: id, phase: 'puzzle', overlay: null }),
       solve: () => {
@@ -371,6 +373,7 @@ export const useGame = create<Game>()(
         earnedTotal: s.earnedTotal,
         wallet: s.wallet,
         shop: s.shop,
+        lemari: s.lemari,
       }),
       // simpanan lama tanpa field baru: isi default. migrate() = fungsi yang SAMA dengan save.ts progressOf()
       merge: (p, cur) => {
@@ -393,6 +396,7 @@ export const useGame = create<Game>()(
           lapak: { ...LAPAK0, ...o.lapak },
           decor: { ...o.decor },
           wallet: { ...WALLET0, ...o.wallet },
+          lemari: { ...LEMARI0, ...o.lemari, wear: { ...LEMARI0.wear, ...o.lemari?.wear } },
           shop: Object.fromEntries(Object.entries({ bunga: SHOP0, ...o.shop }).map(([k, v]) => [k, { ...SHOP0, ...v }])),
         }
       },

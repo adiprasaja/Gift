@@ -18,14 +18,19 @@ import { giveSticker, progress } from '../daily'
 import { bouquetText, cakeText, ensureOrders, nextOrder, ordersOpen, type Shop } from '../orders'
 import { earnExtra } from '../stickers'
 import { destOf, offerDelivery, THANKS as DELIVER_THANKS, wobbleLine } from '../delivery'
-import { HEARTS, spotOf, TOYS, toysGot, type SpotId } from './layout'
+import { HEARTS, LEMARI_STAND, spotOf, TOYS, toysGot, type SpotId } from './layout'
+import { useLemari } from '../lemari'
+import { nav } from './nav'
 import { fishSpot } from '../fishdata'
 import { festAdd } from '../festival'
 import { earnBonus, earnSpecial } from '../econ'
 import { isIsle, isleInteract, isleLabel, isleLive, isleMarked } from './isle'
 import { harianInteract, harianLabel, harianLive, harianMarked, isHarian } from './harian'
+import { enterToko } from './tokoView'
 
 type G = ReturnType<typeof useGame.getState>
+/** Toko Roti (Fase 5a) terbuka setelah cerita tamat dan titipan Pak Roti sudah pernah dimulai */
+export const rotiShopOpen = (g: G) => g.flags.includes('concluded') && g.errand !== null
 const isEvidence = (id: SpotId): id is EvidenceId => EVIDENCE.some((e) => e.id === id)
 function pick<T>(a: readonly T[]) {
   return a[Math.floor(Math.random() * a.length)]
@@ -56,6 +61,8 @@ export function spotLive(id: SpotId, g: G): boolean {
     case 'in-popcorn':
     case 'florist':
       return true
+    case 'in-lemari':
+      return g.flags.includes('concluded') // lemari = barang ekonomi cozy, terbuka setelah cerita tamat
     case 'mochi':
       return g.mochi === 'lost'
     case 'roti':
@@ -100,6 +107,8 @@ export function spotMarked(id: SpotId, g: G): boolean {
       return g.gave && !g.watched
     case 'in-popcorn':
       return false
+    case 'in-lemari':
+      return g.flags.includes('concluded') && !g.flags.includes('lemari-seen')
     case 'bench':
       // tanda ✦ sampai ketiga waktu pernah dilihat
       return g.flags.includes('concluded') && ![0, 1, 2].every((k) => g.flags.includes('tod-' + k))
@@ -125,7 +134,7 @@ export function spotLabel(id: SpotId): string {
     case 'mochi':
       return 'bangunkan · Cotton'
     case 'roti':
-      return 'ngobrol · Pak Roti'
+      return rotiShopOpen(useGame.getState()) ? `masuk · Toko Roti (${(useGame.getState().shop.roti?.stock ?? []).length} roti di etalase)` : 'ngobrol · Pak Roti'
     case 'laut':
       return 'ngobrol · Kakek Laut'
     case 'kid':
@@ -144,6 +153,8 @@ export function spotLabel(id: SpotId): string {
       return 'Keluar'
     case 'in-popcorn':
       return 'ambil · Popcorn'
+    case 'in-lemari':
+      return 'buka · Lemari'
     case 'bench':
       return 'duduk · pilih waktu'
     case 'ride':
@@ -275,6 +286,13 @@ export function interact(id: SpotId) {
         })
         return
       }
+      // Fase 5a cozy v2: setelah tamat, Pak Roti titip tokonya tiap sore → adegan 3D Toko Roti (fade sama dengan
+      // Toko Bunga). Pesanan khusus kue tetap lewat dapur Bakery.tsx (tombol di buku toko, halaman Pesanan khusus).
+      if (rotiShopOpen(g)) {
+        sfx('fx_pop', 0.4)
+        enterToko(null, 'roti')
+        return
+      }
       if (g.reels.includes('roti') && ordersOpen(g)) {
         ensureOrders()
         const o = useGame.getState().orders.roti!
@@ -317,6 +335,9 @@ export function interact(id: SpotId) {
     case 'in-tv':
       if (!g.gave) return toast('sapa Galih dulu, ya')
       startShow()
+      return
+    case 'in-lemari':
+      openLemari()
       return
     case 'in-popcorn': {
       popcorn.t = performance.now() / 1000
@@ -539,4 +560,23 @@ export function endFinale() {
   // kembang api tetap menyala di balik layar penutup; dimatikan saat kembali ke rumah
   if (useFinale.getState().step !== 'outro') finaleStep('outro')
   useGame.getState().go('conclusion')
+}
+
+// Fase 5b: lemari Putri. Canvas UTAMA (bukan Canvas kedua): Putri dipindah ke depan lemari menghadap kamera,
+// CameraRig (Stage.tsx) mendekat ke Putri selama useLemari.on. Tidak ada adegan/tekstur/render target baru.
+export function openLemari() {
+  const g = useGame.getState()
+  if (!g.flags.includes('concluded') || useLemari.getState().on) return
+  nav.pos.set(LEMARI_STAND[0], 0, LEMARI_STAND[1])
+  nav.target = null
+  nav.path = []
+  nav.heading = 0
+  if (!g.flags.includes('lemari-seen')) g.flag('lemari-seen')
+  sfx('fx_page_flip', 0.5)
+  useLemari.setState({ on: true, pick: '' })
+}
+export function closeLemari() {
+  if (!useLemari.getState().on) return
+  useLemari.setState({ on: false, pick: '' })
+  sfx('fx_pop', 0.4)
 }

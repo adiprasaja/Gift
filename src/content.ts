@@ -145,6 +145,8 @@ export const PLACES = {
 // Penampilan dua karakter. TODO(Galih): sesuaikan rambut/baju.
 export type HairStyle = 'long' | 'short' | 'hijab' | 'bun' | 'chef' | 'cap' | 'princess'
 export type Accessory = 'ribbon' | 'tiara' | 'necklace' | 'apron' | 'bag' | 'beard' | 'glasses' | 'scarf' | 'collar' | 'cardigan'
+  // Fase 5b lemari Putri (kepala, satu sekaligus): bando, jepit, mahkota bunga, topi jerami
+  | 'headband' | 'clip' | 'flowercrown' | 'strawhat'
 export interface Look {
   skin: string
   hair: string
@@ -156,6 +158,9 @@ export interface Look {
   acc?: Accessory[] // aksesori kecil yang membuat tiap tokoh mudah dikenali
   accent?: string // warna aksesori (pita, syal, tas)
   rig?: Rig // desain boneka (proporsi, wajah); default dipilih dari `dress`
+  gown?: 'picnic' // Fase 5b: siluet Gaun Piknik (selutut) untuk Putri; kosong = gaun panjang cerita
+  apron?: string // Fase 5b: warna celemek (bawaan = accent)
+  item?: string // Fase 5b: warna aksesori kepala lemari (bando/jepit/kelopak mahkota/pita topi)
 }
 // Desain boneka bergaya film animasi (Chibi.tsx): semua bentuk dibuat prosedural, original.
 export type Build = 'girl' | 'boy' | 'kid' | 'stout' | 'elder'

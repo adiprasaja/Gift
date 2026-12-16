@@ -15,7 +15,7 @@ function blossom(B: Bag, at: [number, number, number], r: number, petal: string,
   B.add(ball(1, 10), '#ffcf4d', M([at[0] + Math.sin(tilt) * r * 0.4, at[1], at[2] + r * 0.42], [0, tilt, 0], r * 0.6))
 }
 
-const BUILD: Record<WearId, (B: Bag) => void> = {
+const BUILD: Partial<Record<WearId, (B: Bag) => void>> = {
   // pita merah di pangkal telinga kanan
   pita: (B) => {
     const p: [number, number, number] = [0.1, 0.15, 0.085]
@@ -54,12 +54,40 @@ const BUILD: Record<WearId, (B: Bag) => void> = {
   },
 }
 
+// --- Fase 5b: aksesori LEHER dari lemari. Leher kucing (catModel) = bola di y -0.115, z -0.035; kalung melingkar
+// sedikit di bawahnya, miring ke depan mengikuti dagu. Tetap SATU mesh (+ garis tepi) di slot wear yang sama.
+const NECK: [number, number, number] = [0, -0.14, -0.005]
+function collar(B: Bag, color: string, tube: number, r = 0.104) {
+  B.add(new THREE.TorusGeometry(r, tube, 8, 28), color, M(NECK, [Math.PI / 2 - 0.32, 0, 0], [1, 0.92, 1]), true)
+}
+Object.assign(BUILD, {
+  lonceng: (B: Bag) => {
+    collar(B, '#e0324b', 0.013)
+    B.add(ball(0.024, 12), '#ffd166', M([0, NECK[1] - 0.045, NECK[2] + 0.1]), true)
+    B.add(new THREE.CylinderGeometry(0.026, 0.026, 0.004, 12), '#c99a2e', M([0, NECK[1] - 0.045, NECK[2] + 0.1]))
+    B.add(ball(0.006, 6), '#7a4a1a', M([0, NECK[1] - 0.06, NECK[2] + 0.122]))
+  },
+  syal: (B: Bag) => {
+    collar(B, '#7fa7d9', 0.028, 0.1)
+    // ujung syal menjuntai di depan-samping + rumbai krem
+    B.add(new THREE.BoxGeometry(0.05, 0.085, 0.022), '#7fa7d9', M([0.045, NECK[1] - 0.07, NECK[2] + 0.095], [0.25, 0, 0.18]), true)
+    for (const x of [-0.016, 0, 0.016]) B.add(new THREE.CylinderGeometry(0.004, 0.004, 0.022, 4), '#fff3e4', M([0.045 + x + 0.012, NECK[1] - 0.12, NECK[2] + 0.106], [0.25, 0, 0.18]))
+    B.add(new THREE.TorusGeometry(0.1, 0.006, 4, 28), '#fff3e4', M([0, NECK[1] + 0.012, NECK[2]], [Math.PI / 2 - 0.32, 0, 0], [1.05, 0.97, 1.05]))
+  },
+  dasi: (B: Bag) => {
+    collar(B, '#fff6e6', 0.009)
+    const p: [number, number, number] = [0, NECK[1] - 0.035, NECK[2] + 0.108]
+    for (const sx of [-1, 1]) B.add(new THREE.ConeGeometry(0.03, 0.06, 12), '#8f7ae0', M([p[0] + 0.03 * sx, p[1], p[2]], [0, 0, (Math.PI / 2) * sx], [1, 1, 0.55]), true)
+    B.add(ball(0.015, 10), '#b9a2f2', M([p[0], p[1], p[2] + 0.006]), true)
+  },
+} satisfies Partial<Record<WearId, (B: Bag) => void>>)
+
 const cache = new Map<WearId, CatPart>()
 export function wearPart(id: WearId): CatPart {
   let p = cache.get(id)
   if (!p) {
     const B = new Bag()
-    BUILD[id](B)
+    BUILD[id]?.(B)
     cache.set(id, (p = B.done()))
   }
   return p

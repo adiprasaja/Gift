@@ -39,6 +39,7 @@ import { KabarTrigger, useKabar } from './ui/HarianHud'
 import { openJournal } from './ui/journalTab'
 import SolvedCard from './ui/SolvedCard'
 import CatMenu from './ui/CatMenu'
+import { useLemari } from './lemari'
 import Journal from './apps/Journal'
 import { useBanner } from './banner'
 import { ChapterCard, Dialog } from './ui/Dialog'
@@ -66,6 +67,7 @@ const PerfPanel = lazy(() => import('./ui/PerfPanel'))
 const KebunPanel = lazy(() => import('./apps/Harian').then((m) => ({ default: m.KebunPanel })))
 // Fase 3 cozy v2: HUD Toko Bunga (target pelanggan/etalase/rangkai + buku toko) dimuat malas
 const TokoHud = lazy(() => import('./ui/TokoHud'))
+const LemariHud = lazy(() => import('./ui/LemariHud'))
 const KabarCard = lazy(() => import('./apps/Harian').then((m) => ({ default: m.KabarCard })))
 const EASE = [0.22, 1, 0.36, 1] as const
 const PUZZLE = { ticket: Ticket, prambanan: Stars, cake: Cipher, route: Route }
@@ -753,7 +755,9 @@ export default function App() {
   const finale = useFinale((f) => f.step !== 'off')
   // adegan Toko Bunga: HUD desa disembunyikan, HUD toko yang tampil
   const toko = useToko((t) => t.on)
-  const free = !overlay && !toko
+  // Fase 5b: lemari Putri terbuka → HUD jalan-jalan disembunyikan (kamera dekat, panel lemari)
+  const lemari = useLemari((l) => l.on)
+  const free = !overlay && !toko && !lemari
   const msg = useToast((s) => s.msg)
   const toastKey = useToast((s) => s.key)
   // kado pembuka: hanya saat halaman baru dibuka ke layar judul (bukan dari hook dev ?phase=)
@@ -845,10 +849,15 @@ export default function App() {
       {phase === 'world' && free && <FestivalChip />}
       {phase === 'world' && free && <DeliveryOffer />}
       {phase === 'world' && free && <DeliveryChip />}
-      {hasWebGL && !toko && <PhotoHud />}
+      {hasWebGL && !toko && !lemari && <PhotoHud />}
       {phase === 'world' && toko && (
         <Suspense fallback={null}>
           <TokoHud />
+        </Suspense>
+      )}
+      {phase === 'interior' && lemari && (
+        <Suspense fallback={null}>
+          <LemariHud />
         </Suspense>
       )}
       <TokoFade />
@@ -892,19 +901,19 @@ export default function App() {
         </div>
       )}
       {(phase === 'world' || phase === 'interior') && hasWebGL && free && !finale && <Compass high={phase === 'interior'} />}
-      {hasWebGL && !toko && <Tutorial />}
+      {hasWebGL && !toko && !lemari && <Tutorial />}
       <PauseMenu />
       <CloudAsk hold={gift !== 'off' || !!overlay || finale || toko} />
       {phase === 'world' && hasWebGL && !toko && <HeartCount />}
-      {(phase === 'world' || phase === 'interior') && !finale && !toko && <JournalButton />}
+      {(phase === 'world' || phase === 'interior') && !finale && !toko && !lemari && <JournalButton />}
       {(phase === 'world' || phase === 'interior') && hasWebGL && free && !finale && <JumpButton />}
-      {hasWebGL && !toko && <CameraButton />}
+      {hasWebGL && !toko && !lemari && <CameraButton />}
       {phase === 'world' && !toko && <ErrandChip />}
       {phase === 'world' && free && !finale && <EndlessHud />}
       {phase === 'world' && !toko && <KabarTrigger />}
       <ItemBanner />
       {(phase === 'world' || phase === 'interior') && free && !finale && <CatMenu />}
-      {(phase === 'world' || phase === 'interior') && <Dialog />}
+      {(phase === 'world' || phase === 'interior') && !lemari && <Dialog />}
       <ChapterCard />
       <PhaseWipe />
       <RotateHint />

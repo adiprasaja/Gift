@@ -4,9 +4,10 @@ import { MISSIONS, type MissionId } from './daily'
 import { FISH } from './fishdata'
 import { bouquetText, cakeText } from './orders'
 import { validLapak } from './lapak'
-import { migrate, type ShopSave, type WalletSave } from './migrate'
+import { LEMARI0, migrate, type LemariSave, type ShopSave, type WalletSave } from './migrate'
 import { hash } from './rng'
 import { useSettings } from './settings'
+import { isRoti } from './shopData'
 import { useGame } from './store'
 
 // Simpanan sebagai satu paket: dipakai ekspor/impor manual, cadangan otomatis, dan cloud (cloud.ts).
@@ -98,7 +99,9 @@ function checkGame(raw: Record<string, unknown>): Progress {
     // cozy v2: dompet kelopak & toko
     [p.kelopak, p.earnedTotal, p.sv].every((n) => n === undefined || n >= 0) &&
     (!p.wallet || validWallet(p.wallet)) &&
-    (!p.shop || Object.values(p.shop).every(validShop))
+    (!p.shop || Object.values(p.shop).every(validShop)) &&
+    // Fase 5b: lemari Putri + barang kucing
+    (!p.lemari || validLemari(p.lemari))
   if (!ok) throw new SaveError(BROKEN)
   try {
     if (p.orders?.roti) cakeText(p.orders.roti)
@@ -107,6 +110,15 @@ function checkGame(raw: Record<string, unknown>): Progress {
     throw new SaveError(BROKEN)
   }
   return p
+}
+function validLemari(l: LemariSave) {
+  return (
+    isObj(l) &&
+    (l.owned === undefined || strings(l.owned)) &&
+    (l.wear === undefined || (isObj(l.wear) && Object.values(l.wear).every((v) => typeof v === 'string'))) &&
+    (l.wish === undefined || typeof l.wish === 'string') &&
+    (l.salmon === undefined || nonNeg(l.salmon))
+  )
 }
 const nonNeg = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0
 function validWallet(w: WalletSave) {
@@ -123,7 +135,11 @@ function validShop(sh: ShopSave) {
     (sh.served === undefined || nonNeg(sh.served)) &&
     (sh.regs === undefined || (isObj(sh.regs) && Object.values(sh.regs).every(nonNeg))) &&
     (sh.decor === undefined || (isObj(sh.decor) && Object.values(sh.decor).every((v) => typeof v === 'string'))) &&
-    [sh.owned, sh.recipes].every((a) => a === undefined || strings(a))
+    [sh.owned, sh.recipes].every((a) => a === undefined || strings(a)) &&
+    // Toko Roti (Fase 5a): etalase ≤8, oven ≤4 slot, tepung ≥0
+    (sh.stock === undefined || (Array.isArray(sh.stock) && sh.stock.length <= 8 && sh.stock.every((b) => isObj(b) && isRoti(b.f) && nonNeg(b.stars) && typeof b.top === 'string'))) &&
+    (sh.oven === undefined || (Array.isArray(sh.oven) && sh.oven.length <= 4 && sh.oven.every((o) => o === null || (isObj(o) && isRoti(o.f) && nonNeg(o.left))))) &&
+    (sh.flour === undefined || nonNeg(sh.flour))
   )
 }
 function checkSettings(raw: Record<string, unknown>) {
@@ -199,6 +215,9 @@ export function itemsOf(p: Progress) {
   add('serangga', p.isle?.bugs)
   add('fotominta', p.photo?.done)
   add('kupon', p.wallet?.coupons)
+  // Fase 5b: barang lemari dimiliki + yang dipakai (pola sama dengan dekor: milik + pasang)
+  add('lemari-milik', p.lemari?.owned)
+  add('lemari-pakai', Object.entries(p.lemari?.wear ?? {}).flatMap(([k, v]) => (v && v !== LEMARI0.wear[k as keyof LemariSave['wear']] ? [`${k}:${v}`] : [])))
   for (const [id, sh] of Object.entries(p.shop ?? {})) {
     add(`toko-${id}-dekor`, Object.entries(sh.decor ?? {}).map(([k, v]) => `${k}:${v}`))
     add(`toko-${id}-milik`, sh.owned)

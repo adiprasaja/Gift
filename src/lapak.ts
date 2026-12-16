@@ -4,7 +4,7 @@ import { earnGift, earnSale } from './econ'
 import { SHOP0, type ShopSave } from './migrate'
 import { clock, dayDiff, dayKey, pickOf, rngOf } from './rng'
 import { LAPAK0, useGame, type BoardOrder, type Bq, type LapakSave, type Plot, type SeedId } from './store'
-import { isMenu, LEVELS, levelOf, menuOf, PAPERS, REG_IDS, REGULARS, RIBBONS, SHELF_CAP, type MenuId, type RegId } from './shopData'
+import { FLOUR_MAX, isMenu, LEVELS, levelOf, menuOf, PAPERS, REG_IDS, REGULARS, RIBBONS, SHELF_CAP, type MenuId, type RegId } from './shopData'
 
 // Fase 1 "dunia harian" (PLAN-dunia-harian.md B0/B1/B2/C2): kebun Bukit Kincir + papan pesanan + cuaca harian.
 // Cozy v2 Fase 3: jualan & rangkai pindah ke mesin toko (shop.ts + adegan 3D Toko Bunga). File ini tetap memegang
@@ -167,6 +167,8 @@ export function harvest(i: number): number {
   const s = p.s as SeedId
   const n = FARM_SEEDS[s].yield
   put({ plots: L.plots.map((q, k) => (k === i ? { s: null, g: 0, w: '' } : q)), barn: addTo(L.barn, s, n), harvested: L.harvested + n })
+  // Fase 5a: tiap petak dipanen, Mbak Sekar menggiling 1 sak tepung di kincir → roti ★ segar di Toko Roti
+  useGame.setState((g) => ({ shop: { ...g.shop, roti: { ...SHOP0, ...g.shop?.roti, flour: Math.min(FLOUR_MAX, (g.shop?.roti?.flour ?? 0) + 1) } } }))
   return n
 }
 export function harvestAll() {

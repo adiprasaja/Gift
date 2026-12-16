@@ -17,7 +17,7 @@ import { StaticBatch } from './StaticBatch'
 import { dim, useFinale, useTheater } from '../theater'
 import { talking } from '../dialog'
 import { chatMe, popcorn } from './actions'
-import { DOOR_Z, GALIH_WAIT, SEATS } from './layout'
+import { DOOR_Z, GALIH_WAIT, LEMARI, SEATS } from './layout'
 import { actors, FINALE_PAIR } from './director'
 import { NightView } from './Finale'
 
@@ -921,6 +921,44 @@ function Furniture() {
   )
 }
 
+// Fase 5b: lemari Putri di dinding kiri (pintu menghadap +x). Bentuk lokal menghadap +z lalu diputar.
+// Semua toon polos → ikut digabung bakeStatic seperti perabot lain (±0 draw call tambahan).
+function Lemari() {
+  const kit = useMemo(() => {
+    const c = { body: '#f4e6d4', trim: '#eaa3b4', door: '#fbf2e6', gold: '#e9b949', glass: '#cfe2f0', wood: '#8a5a3b', heart: '#f08aac' }
+    return c
+  }, [])
+  return (
+    <group position={[LEMARI.x, 0, LEMARI.z]} rotation={[0, Math.PI / 2, 0]}>
+      <KitMesh
+        colors={{ wood: kit.body, woodDark: kit.wood }}
+        extra={{ trim: toon(kit.trim), door: toon(kit.door), gold: toon(kit.gold), glass: toon(kit.glass), heart: toon(kit.heart) }}
+        build={(k) => {
+          // badan & alas
+          k.box('wood', 1.04, 1.62, 0.52, { y: 0.1, base: true, r: 0.05 })
+          k.box('trim', 1.12, 0.08, 0.58, { y: 0.06, base: true, r: 0.03 })
+          for (const x of [-0.44, 0.44]) k.cyl('woodDark', 0.04, 0.03, 0.08, { x, y: 0.03, z: 0.18, seg: 8 })
+          // mahkota melengkung di atas + hati kecil
+          k.box('trim', 1.12, 0.1, 0.58, { y: 1.7, base: true, r: 0.03 })
+          k.add('trim', new THREE.CylinderGeometry(0.5, 0.5, 0.1, 24, 1, false, -Math.PI / 2, Math.PI), { y: 1.8, rx: Math.PI / 2, z: 0.2 })
+          k.sphere('heart', 0.07, { x: -0.04, y: 2.02, z: 0.27, sz: 0.5, seg: 10 })
+          k.sphere('heart', 0.07, { x: 0.04, y: 2.02, z: 0.27, sz: 0.5, seg: 10 })
+          k.add('heart', new THREE.ConeGeometry(0.1, 0.12, 12).scale(1, 1, 0.5), { y: 1.95, z: 0.27, rz: Math.PI })
+          // dua pintu berpanel + kenop emas, cermin oval di pintu kanan
+          for (const sx of [-1, 1]) {
+            k.box('door', 0.46, 1.4, 0.03, { x: sx * 0.255, y: 0.22, z: 0.27, base: true, r: 0.02 })
+            k.box('trim', 0.38, 0.03, 0.035, { x: sx * 0.255, y: 0.34, z: 0.28, base: true })
+            k.sphere('gold', 0.03, { x: sx * 0.05, y: 0.95, z: 0.3, seg: 10 })
+          }
+          k.add('glass', new THREE.CircleGeometry(0.15, 24).scale(1, 1.6, 1), { x: 0.255, y: 1.12, z: 0.288 })
+          k.add('gold', new THREE.TorusGeometry(0.15, 0.018, 6, 28).scale(1, 1.6, 1), { x: 0.255, y: 1.12, z: 0.288 })
+          k.add('trim', new THREE.TorusGeometry(0.11, 0.022, 6, 20).scale(1, 1.6, 1), { x: -0.255, y: 1.12, z: 0.288 })
+        }}
+      />
+    </group>
+  )
+}
+
 // Vas di meja tamu: bunga yang kamu bawa ditaruh di sini.
 function HideInFinale({ children }: { children: ReactNode }) {
   const fin = useFinale((f) => f.step !== 'off')
@@ -1598,6 +1636,7 @@ export default function Interior() {
       <Balloons position={[-4.25, 0, -3.25]} colors={['#ff8fab', '#ffd166', '#8ecae6']} />
       <Balloons position={[4.3, 0, -3.3]} colors={['#cdb4db', '#ff8fab']} seed={2} />
       <Furniture />
+      <Lemari />
       <Decor />
       <Me />
       <Cozy />

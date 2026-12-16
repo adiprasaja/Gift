@@ -14,6 +14,10 @@ const SHOTS = {
   'dekor-p': { w: 820, h: 1180, decor: 'mahal' },
   'bawaan-l': { w: 1024, h: 768, decor: 'bawaan' },
   probe: { w: 1024, h: 768 },
+  // Toko Roti (Fase 5a): goPoint('roti') = level 10, etalase 8 + oven 4, dekor termahal, 3 pelanggan
+  'roti-l': { w: 1024, h: 768, shop: 'roti', serve: true },
+  'roti-p': { w: 820, h: 1180, shop: 'roti' },
+  'roti-probe': { w: 1024, h: 768, shop: 'roti' },
 }
 const names = want === 'semua' ? ['toko-l', 'toko-p', 'dekor-l'] : want.split(',')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -28,20 +32,20 @@ for (const name of names) {
   const S = SHOTS[name]
   const p = await b.newPage()
   const errors = []
-  p.on('pageerror', (e) => errors.push('pageerror ' + e.message.slice(0, 300)))
+  p.on('pageerror', (e) => !/WebSocket/.test(e.message) && errors.push('pageerror ' + e.message.slice(0, 300) + ' @ ' + String(e.stack ?? '').split('\n').slice(1, 5).map((l) => l.trim()).join(' | ').slice(0, 500)))
   p.on('console', (m) => m.type() === 'error' && !/WebSocket|favicon|ReadPixels/.test(m.text()) && errors.push('console ' + m.text().slice(0, 300)))
   await p.setViewport({ width: S.w, height: S.h, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
   await p.evaluateOnNewDocument(() => sessionStorage.setItem('portrait-ok', '1'))
   await p.goto(`${base}/?nogift&phase=world&full`, { waitUntil: 'domcontentloaded', timeout: 60000 })
   await p.waitForFunction(() => !!window.__gl && !!window.__game && !!window.__scene, { timeout: 240000, polling: 500 })
   await sleep(2500)
-  await p.evaluate(async (decor) => {
+  await p.evaluate(async (decor, shop) => {
     const G = window.__game
     G.setState({ flags: [...new Set([...G.getState().flags, 'concluded', 'ch1', 'meet'])], errand: 'done', mochi: 'home', tutorial: undefined })
     const perf = await import('/src/world/perf.ts')
-    perf.goPoint('toko')
-    window.__wantDecor = decor ?? null
-  }, S.decor)
+    perf.goPoint(shop === 'roti' ? 'roti' : 'toko')
+    window.__wantDecor = shop === 'roti' ? 'mahal' : (decor ?? null)
+  }, S.decor, S.shop)
   await p.waitForFunction(() => window.__toko?.useToko.getState().on && window.__toko.useToko.getState().fade === 'none', { timeout: 120000, polling: 300 })
   await sleep(1500)
   await p.evaluate(async () => {
@@ -61,6 +65,7 @@ for (const name of names) {
     ;[...document.querySelectorAll('button')].find((x) => /^lewati$/i.test(x.textContent.trim()))?.click()
   })
   // tunggu pelanggan selesai berjalan dari pintu (x 3,75) ke titik berdiri/bangku (x ≤ 1,5)
+  await p.waitForFunction(() => !!window.__tokoScene, { timeout: 120000, polling: 500 })
   await p
     .waitForFunction(() => {
       const m = window.__tokoScene?.custPos
@@ -102,7 +107,7 @@ for (const name of names) {
       })
       await sleep(700)
     }
-    await p.screenshot({ path: `${out}/ipad-landscape-toko.png` })
+    await p.screenshot({ path: `${out}/ipad-landscape-${S.shop === 'roti' ? 'roti' : 'toko'}.png` })
   }
   const info = await p.evaluate(
     () =>
@@ -156,8 +161,8 @@ for (const name of names) {
   )
   report[name] = { ...info, errors }
   console.log(name, JSON.stringify(report[name]))
-  if (name !== 'probe' && !S.serve) await p.screenshot({ path: `${out}/ipad-${S.w > S.h ? 'landscape' : 'portrait'}-${name.replace(/-[lp]$/, '')}.png` })
+  if (!name.endsWith('probe') && !S.serve) await p.screenshot({ path: `${out}/ipad-${S.w > S.h ? 'landscape' : 'portrait'}-${name.replace(/-[lp]$/, '')}.png` })
   await p.close()
 }
-writeFileSync(`${out}/toko-angka.json`, JSON.stringify(report, null, 2))
+writeFileSync(`${out}/${names.every((n) => n.startsWith('roti')) ? 'roti' : 'toko'}-angka.json`, JSON.stringify(report, null, 2))
 await b.close()

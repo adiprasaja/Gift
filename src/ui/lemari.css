@@ -1,0 +1,322 @@
+/* ==========================================================================
+   Lemari Putri (cozy v2 Fase 5b). Bahasa visual sama dengan toko.css/harian.css: kertas krem, tinta cokelat,
+   bayangan bibir. Target ketuk ≥48-56 px. Gerak hanya transform/opacity; hormati prefers-reduced-motion.
+   Landscape: panel di kanan (Putri di sepertiga kiri). Portrait: panel di bawah (Putri di separuh atas).
+   ========================================================================== */
+
+.lm-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  pointer-events: none;
+  font: 600 14px/1.35 var(--body-font);
+  color: var(--ui-ink);
+}
+.lm-hud button {
+  pointer-events: auto;
+  font: inherit;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+/* menahan ketukan ke kanvas (Putri tidak berjalan saat memilih baju) */
+.lm-block {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+/* kilau ganti baju: menutup Putri sebentar (pembangunan ulang terjadi di bawahnya) */
+.lm-veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 30% 52%, rgba(255, 246, 236, 0.97) 0, rgba(255, 228, 236, 0.9) 22%, rgba(255, 240, 246, 0.35) 46%, transparent 70%);
+  animation: lm-veil 0.5s ease-out forwards;
+}
+@keyframes lm-veil {
+  0% {
+    opacity: 0;
+  }
+  28% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.lm-panel {
+  position: absolute;
+  top: calc(12px + var(--safe-top, 0px));
+  right: calc(12px + var(--safe-right, 0px));
+  bottom: calc(12px + var(--safe-bottom, 0px));
+  width: min(430px, 45vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  pointer-events: auto;
+  background: var(--ui-surface, var(--ui-paper));
+  border: 1.5px solid var(--ui-line);
+  border-radius: 22px;
+  box-shadow: var(--ui-shadow);
+  animation: lm-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes lm-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+.lm-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lm-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 18px;
+}
+.lm-kelopak {
+  margin-left: auto;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1.5px solid var(--ui-line);
+  font-weight: 800;
+}
+.lm-kelopak b {
+  color: var(--ui-rose);
+}
+.lm-x {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--ui-line);
+  background: #fff;
+  box-shadow: var(--ui-shadow-sm);
+}
+.lm-tabs {
+  display: flex;
+  gap: 6px;
+}
+.lm-tabs button {
+  flex: 1;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 14px;
+  border: 1.5px solid var(--ui-line);
+  background: #fffdf8;
+  font-weight: 700;
+}
+.lm-tabs button.on {
+  background: #ffe1ea;
+  border-color: var(--ui-rose);
+  color: #8e2f3b;
+}
+
+.lm-wish {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: #fff4f7;
+  border: 1.5px dashed rgba(214, 69, 80, 0.45);
+  color: #8e2f3b;
+  font-size: 13px;
+}
+.lm-wish-name {
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40%;
+}
+.lm-wish-bar {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(62, 39, 35, 0.12);
+  overflow: hidden;
+}
+.lm-wish-bar i {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #ff9cbc, var(--ui-rose));
+  transform-origin: left center;
+  transition: transform 0.4s ease;
+}
+.lm-wish em {
+  font-style: normal;
+  font-weight: 800;
+}
+
+.lm-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-content: start;
+  padding: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+.lm-card {
+  position: relative;
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: 16px;
+  border: 1.5px solid var(--ui-line);
+  background: #fff;
+  box-shadow: 0 2px 0 var(--ui-lip);
+  transition: transform 0.15s ease;
+}
+.lm-card:active {
+  transform: translateY(1px) scale(0.98);
+}
+.lm-card.mine {
+  background: #fffdf7;
+}
+.lm-card.worn {
+  background: #ffeef3;
+  border-color: var(--ui-rose);
+  box-shadow: 0 2px 0 rgba(214, 69, 80, 0.5);
+}
+.lm-card.pick {
+  outline: 3px solid var(--ui-sun);
+  outline-offset: 1px;
+}
+.lm-sw {
+  display: flex;
+  gap: 3px;
+}
+.lm-sw i {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(62, 39, 35, 0.35);
+}
+.lm-name {
+  font-weight: 800;
+  line-height: 1.2;
+}
+.lm-st {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--ui-ink-soft);
+}
+.lm-card.worn .lm-st {
+  color: #8e2f3b;
+  font-weight: 800;
+}
+.lm-heart {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  color: var(--ui-rose);
+}
+.lm-buy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1.5px dashed rgba(62, 39, 35, 0.2);
+}
+.lm-buy-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lm-buy-info small {
+  color: var(--ui-ink-soft);
+  font-weight: 600;
+}
+.lm-wishbtn {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  border: 1.5px solid var(--ui-line);
+  background: #fff;
+  color: #b9a7a2;
+}
+.lm-wishbtn.on {
+  color: var(--ui-rose);
+  background: #fff0f4;
+  border-color: var(--ui-rose);
+}
+.lm-buybtn {
+  min-height: 52px;
+  padding: 0 18px;
+  border-radius: 16px;
+  border: 1.5px solid #8e2f3b;
+  background: var(--ui-rose);
+  color: #fff !important;
+  font-weight: 800 !important;
+  box-shadow: 0 3px 0 #8e2f3b;
+  white-space: nowrap;
+}
+.lm-buybtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.lm-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ui-ink-soft);
+  text-align: center;
+}
+
+/* portrait: panel di bawah, Putri di separuh atas */
+@media (max-aspect-ratio: 4/5) {
+  .lm-panel {
+    top: auto;
+    left: calc(12px + var(--safe-left, 0px));
+    width: auto;
+    height: min(46vh, 540px);
+    animation-name: lm-up;
+  }
+  .lm-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .lm-veil {
+    background: radial-gradient(circle at 50% 27%, rgba(255, 246, 236, 0.97) 0, rgba(255, 228, 236, 0.9) 20%, rgba(255, 240, 246, 0.35) 42%, transparent 64%);
+  }
+  @keyframes lm-up {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lm-panel {
+    animation: none;
+  }
+  .lm-veil {
+    animation-duration: 0.3s;
+  }
+  .lm-card {
+    transition: none;
+  }
+}

@@ -15,7 +15,10 @@ import { camShake } from './fx'
 import { Bouquet } from './Flowers'
 import { Bursts, Pickups } from './Pickups'
 import { Butterflies, Clouds, Dust, JumpingFish, NightSparkles, Petals, Sea, Sky } from './Ambient'
-import { Chibi } from './Chibi'
+import { Chibi, holdLook } from './Chibi'
+import { umbrellaOn, useHerLook } from './outfit'
+import { Payung } from './Payung'
+import { useLemari } from '../lemari'
 import Distant from './Distant'
 import { choco, Choco, Cotton } from './Cats'
 import { earn } from '../stickers'
@@ -64,7 +67,7 @@ const TONE_EXPOSURE = 1.0
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export const sceneOf = (p: Phase): Scene => (p === 'interior' || p === 'conclusion' ? 'room' : 'village')
-const canWalk = (p: Phase, overlay: unknown) => (p === 'world' || p === 'interior') && !overlay && !talking() && useTheater.getState().stage === 'idle' && useFinale.getState().step === 'off'
+const canWalk = (p: Phase, overlay: unknown) => (p === 'world' || p === 'interior') && !overlay && !talking() && !useLemari.getState().on && useTheater.getState().stage === 'idle' && useFinale.getState().step === 'off'
 
 function angleLerp(a: number, b: number, k: number) {
   const d = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI
@@ -418,7 +421,28 @@ function Player() {
     ref.current.rotation.y = nav.heading
   })
   const flower = useGame((s) => (s.gave && s.phase !== 'world' ? null : s.flower))
-  return <Chibi ref={ref} look={LOOKS.her} attend={herAttend} speed={() => nav.speed} sit={() => seated() || nav.ride || nav.sit} hold={flower ? <Bouquet id={flower} scale={flower === 'mawar' && !useGame.getState().bouquet ? 0.9 : 1.15} design={useGame.getState().bouquet} /> : undefined} />
+  // Fase 5b: pakaian lemari di luar cerita; gaun cerita (dipin) selama cerita/cutscene/main ulang
+  const look = useHerLook()
+  // payung (slot "bawa") terbuka saat gerimis di luar rumah, atau saat payung dipilih di lemari
+  const lemari = useLemari((s) => s.on)
+  const [rain, setRain] = useState(false)
+  useFrame(() => {
+    const r = nav.scene !== 'room' && weatherK.rain > 0.3
+    if (r !== rain) setRain(r)
+  })
+  const brolly = look !== LOOKS.her && umbrellaOn() && (rain || lemari) && !nav.ride
+  // gaun cerita dibangun & dipin sejak awal (prewarm), supaya pergantian ke cerita tidak membangun di frame terbuka
+  useEffect(() => holdLook(LOOKS.her), [])
+  return (
+    <Chibi
+      ref={ref}
+      look={look}
+      attend={herAttend}
+      speed={() => nav.speed}
+      sit={() => seated() || nav.ride || nav.sit}
+      hold={flower ? <Bouquet id={flower} scale={flower === 'mawar' && !useGame.getState().bouquet ? 0.9 : 1.15} design={useGame.getState().bouquet} /> : brolly ? <Payung /> : undefined}
+    />
+  )
 }
 
 // Area di belakang bangunan tinggi: kamera naik supaya pemain tidak tertutup atap.
@@ -644,6 +668,15 @@ function CameraRig({ scene }: { scene: Scene }) {
       target = new THREE.Vector3(0, 1.3, -6)
       speed = 1.4
       fov = 34
+    } else if (scene === 'room' && useLemari.getState().on) {
+      // Fase 5b lemari: kamera dekat ke Putri (Canvas utama). Landscape: panel di kanan → Putri di sepertiga kiri.
+      // Portrait: panel di bawah → Putri di separuh atas. Lemari terlihat di belakang-kiri.
+      const px = nav.pos.x
+      const pz = nav.pos.z
+      goal = portrait ? new THREE.Vector3(px + 1.05, 1.45, pz + 4.4) : new THREE.Vector3(px + 0.85, 1.25, pz + 2.85)
+      target = portrait ? new THREE.Vector3(px + 0.25, -0.3, pz) : new THREE.Vector3(px + 0.66, 0.7, pz)
+      speed = 2.6
+      fov = portrait ? 46 : 40
     } else if (scene === 'room' && theater.stage !== 'idle') {
       // nonton: kamera di belakang sofa, menghadap layar; saat hitung mundur maju pelan
       const push = theater.stage === 'countdown' ? Math.min(1, (performance.now() - theater.at) / 4200) : 0
@@ -1156,7 +1189,9 @@ function Letterbox() {
   const shot = useShot((x) => !!x.kind)
   const fin = useFinale((f) => f.step !== 'off')
   const show = useTheater((t) => t.stage !== 'idle')
-  const on = (talk || shot || fin) && !show
+  // Fase 5b: lemari = mode UI dengan kamera sendiri; shot peristiwa tidak mengambil alih kamera di sana
+  const lemari = useLemari((l) => l.on)
+  const on = (talk || shot || fin) && !show && !lemari
   return <div className={'letterbox' + (on ? ' on' : '')} aria-hidden />
 }
 

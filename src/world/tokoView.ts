@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { HOOKS } from '../hooks'
 import { closeShop, openShop, type Book } from '../shop'
+import type { ShopId } from '../shopData'
 import { useReady } from './ready'
 
 // Masuk/keluar adegan toko (PLAN 1b): fade 0,3 dtk ke hitam → adegan toko dipasang & 12 look pelanggan dibangun
@@ -47,10 +48,13 @@ function swap(on: boolean, between: () => void) {
   }, FADE_MS)
 }
 
-/** masuk Toko Bunga (dari lapak di desa). `book` = langsung buka halaman buku toko (mis. dari papan pesanan). */
-export function enterToko(book: Book = null) {
+/**
+ * masuk toko (Toko Bunga dari lapak di taman, Toko Roti dari spot Pak Roti). `book` = langsung buka halaman buku toko
+ * (mis. dari papan pesanan). Fade + build saat layar hitam sama untuk semua toko (adegan & look pelanggan sama).
+ */
+export function enterToko(book: Book = null, shop: ShopId = 'bunga') {
   if (useToko.getState().on) return
-  swap(true, () => openShop(book))
+  swap(true, () => openShop(book, shop))
 }
 /** keluar ke desa (tombol istirahat). Pemain kembali berdiri di depan lapak; etalase & kemajuan tetap. */
 export function exitToko() {

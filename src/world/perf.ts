@@ -4,18 +4,30 @@ import { daytime } from './daytime'
 import { nav } from './nav'
 import { put } from '../lapak'
 import { tick, waitingOf } from '../shop'
-import { MENU, SHELF_CAP, SHOP_DECOR } from '../shopData'
+import { BAKE_SEC, MENU, ROTI_MENU, SHELF_CAP, SHOP_DECOR, type ShopId } from '../shopData'
 import { dropToko, enterToko, useToko } from './tokoView'
 
 /** keadaan terberat toko untuk diukur (simpanan sudah dilepas oleh goPoint) */
-function tokoWorst() {
+function tokoWorst(shop: ShopId) {
   const g = useGame.getState()
   const decor: Record<string, string> = {}
   const owned: string[] = []
-  for (const sl of SHOP_DECOR.bunga) {
-    const o = sl.opts[sl.opts.length - 1]
+  for (const sl of SHOP_DECOR[shop]) {
+    // pilihan termahal (piala level 10 dihitung termahal untuk pajangan: paling banyak potongan)
+    const o = sl.opts.reduce((a, x) => (x.price > a.price || x.level === 10 ? x : a), sl.opts[0])
     decor[sl.id] = o.id
     owned.push(`${sl.id}:${o.id}`)
+  }
+  if (shop === 'roti') {
+    // etalase 8 roti bertabur + oven 4 slot (2 memanggang, 2 matang), level 10
+    const stock = Array.from({ length: SHELF_CAP }, (_, i) => {
+      const m = ROTI_MENU[i % ROTI_MENU.length]
+      return { f: m.id, big: false as const, stars: 3, top: m.top, fresh: i % 2 === 0 }
+    })
+    const oven = [0, 1, 2, 3].map((i) => ({ f: ROTI_MENU[(i * 2 + 1) % ROTI_MENU.length].id, fresh: i % 2 === 0, left: i < 2 ? BAKE_SEC : 0 }))
+    useGame.setState({ shop: { ...g.shop, roti: { served: 800, regs: {}, decor, owned, recipes: ROTI_MENU.map((m) => m.id), stock, oven, flour: 9 } } })
+    put({ started: true })
+    return
   }
   useGame.setState({ shop: { ...g.shop, bunga: { served: 800, regs: {}, decor, owned, recipes: MENU.map((m) => m.id) } } })
   const shelf = Array.from({ length: SHELF_CAP }, (_, i) => {
@@ -100,7 +112,9 @@ export const POINTS = {
   malam: { at: [0, 2.2], yaw: 0, night: true },
   interior: { room: true },
   // Toko Bunga terburuk: level 10 (etalase 8 penuh), 3 pelanggan menunggu (berdiri + bangku), dekor termahal
-  toko: { toko: true },
+  toko: { toko: 'bunga' },
+  // Toko Roti terburuk (Fase 5a): level 10, etalase 8 + oven 4 penuh, 3 pelanggan, dekor termahal
+  roti: { toko: 'roti' },
 } as const
 export type PointId = keyof typeof POINTS
 
@@ -119,9 +133,9 @@ export function goPoint(id: PointId) {
   useGame.setState({ phase: 'room' in P ? 'interior' : 'world', overlay: null, flags: [...new Set([...g.flags, ...quiet])] })
   daytime.force = 'night' in P ? 2 : 0
   if ('toko' in P) {
-    tokoWorst()
+    tokoWorst(P.toko)
     setTimeout(() => {
-      enterToko()
+      enterToko(null, P.toko)
       // pelanggan datang sampai 3 menunggu (jam sesi dimajukan; tidak ada jam dinding)
       setTimeout(() => {
         for (let i = 0; i < 400 && waitingOf().length < 3; i++) tick(0.25)

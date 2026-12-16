@@ -18,6 +18,7 @@ import { skinRigid } from './batch'
 import { announceGifts, type WearId } from '../bond'
 import { progress } from '../daily'
 import { wearPart } from './catWear'
+import { eatSalmon, lemariOpen } from '../lemari'
 import { burst } from './fx'
 import { HEARTS, MOCHI_HIDE, TOYS, toyFlag, type Scene } from './layout'
 import { findPath, nav, resolve, walkTo } from './nav'
@@ -631,6 +632,15 @@ function runCat(cat: CatId, act: CatAct) {
     setTimeout(() => burst(c.a.x, 0.5, c.a.z), 900)
     toast(`${NAME[cat]}: nyam nyam! (sisa camilan ${useGame.getState().treats})`, 2200)
     bondUp(cat, 1)
+  } else if (act === 'salmon') {
+    // Fase 5b: camilan salmon dari lemari. Kucing senang (makan + ♥ + dengkur) TANPA bondUp: bond tidak bisa dibeli.
+    if (!eatSalmon()) return toast('salmonnya habis. bisa dibeli lagi di lemari', 2400)
+    c.eatUntil = now + 2200
+    say1('♥', 2400, c)
+    meow(pitch * 0.95, 0.25)
+    snd.pickup()
+    setTimeout(() => burst(c.a.x, 0.5, c.a.z), 900)
+    toast(`${NAME[cat]}: nyam salmon! (sisa ${useGame.getState().lemari.salmon})`, 2200)
   } else if (act === 'play') {
     useCatMenu.setState({ busy: true })
     if (cat === 'choco') {
@@ -786,6 +796,13 @@ export function Choco({ scene }: { scene: Scene }) {
       a.path = []
       next = 'sit'
       faceTo(a, nav.pos.x, nav.pos.z, dt)
+    } else if (scene === 'room' && lemariOpen()) {
+      // Fase 5b lemari: duduk di samping kanan Putri (tidak menutupi gaun di bidikan kamera dekat)
+      rest = steer(a, scene, nav.pos.x + 0.95, nav.pos.z + 0.2, dt, 2.4)
+      if (rest < 0.2) {
+        faceTo(a, nav.pos.x + 0.6, nav.pos.z + 3, dt)
+        next = 'sit'
+      }
     } else if (scene === 'room' && useFinale.getState().step !== 'off') {
       // finale: bangun, duduk di depan kaki kalian, ikut menatap kembang api
       const fs = useFinale.getState().step
@@ -1091,6 +1108,12 @@ export function Cotton({ scene }: { scene: Scene }) {
       a.path = []
       next = 'sit'
       faceTo(a, nav.pos.x, nav.pos.z, dt)
+    } else if (scene === 'room' && lemariOpen()) {
+      // Fase 5b lemari: duduk di samping kanan Choco (kedalaman sama; titik di belakangnya terhalang panggung). Didahulukan dari "cling"/gosok kaki
+      // supaya Cotton tidak duduk di depan kaki Putri dan menutupi gaun di bidikan kamera dekat.
+      const rest = steer(a, scene, nav.pos.x + 1.75, nav.pos.z + 0.15, dt, 2.4)
+      if (rest < 0.2) faceTo(a, nav.pos.x + 0.6, nav.pos.z + 3, dt)
+      next = a.v > 0.15 ? 'walk' : 'sit'
     } else if (cq?.name === 'cling') {
       // "nempel terus sama kamu": menggosok-gosok kaki pemain
       if (c.bubble === 'z') c.bubble = null

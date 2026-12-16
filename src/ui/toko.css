@@ -142,6 +142,13 @@
 .tk-bubble.to-r {
   transform: translateX(-34px);
 }
+/* landscape: pelanggan depan-tengah berdiri tepat di depan Putri; gelembung di atas kepalanya menutupi wajah/tangan
+   Putri yang sedang melayani. Turunkan ke samping kepala (area itu di layar sudah tertutup meja kasir). */
+@media (min-aspect-ratio: 4/5) {
+  .tk-bubble.to-r.front {
+    transform: translate(6px, 32px);
+  }
+}
 .tk-bubble.to-l::after {
   left: auto;
   right: 22px;
@@ -444,6 +451,108 @@
   color: var(--ui-ink-soft);
 }
 
+/* --- oven (Toko Roti, Fase 5a) -------------------------------------------- */
+.tk-sep {
+  flex: none;
+  width: 1.5px;
+  margin: 6px 2px;
+  background: var(--ui-line);
+}
+.tk-oven {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  width: 70px;
+  height: 62px;
+  padding: 3px 4px;
+  background: #3a2622;
+  color: #fff1d6;
+  border: 1.5px solid var(--ui-line);
+  border-radius: 14px;
+}
+.tk-oven svg {
+  width: 30px;
+  height: 30px;
+}
+.tk-oven span {
+  font: 700 10px/1.1 var(--body-font);
+  white-space: nowrap;
+}
+.tk-oven:disabled {
+  opacity: 0.7;
+}
+/* cincin progres: conic gradient di tepi tombol (transform/opacity saja yang beranimasi) */
+.tk-oven.baking::before,
+.tk-ovenring::before {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  background: conic-gradient(#ffb25a calc(var(--k) * 360deg), transparent 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  padding: 3px;
+  pointer-events: none;
+}
+.tk-oven.ready {
+  background: #fff6d6;
+  color: var(--ui-ink);
+  border: 2.5px solid #ffd166;
+  animation: tk-glow 1.3s ease-in-out infinite;
+}
+.tk-ovenring {
+  position: absolute;
+  left: -27px;
+  top: -27px;
+  width: 54px;
+  height: 54px;
+  padding: 6px;
+  background: #fffaf2e8;
+  border: 1.5px solid var(--ui-line);
+  border-radius: 50%;
+}
+.tk-ovenring svg {
+  width: 100%;
+  height: 100%;
+}
+.tk-ovenring.ready {
+  border: 2.5px solid #ffd166;
+  animation: tk-glow 1.3s ease-in-out infinite;
+}
+.tk-ovenring.ready::before {
+  display: none;
+}
+/* taburan = chip ringkas di baris judul panel oven: panel roti setinggi meja rangkai bunga (kaki pelanggan depan
+   tetap terlihat di iPad landscape). Layar sempit: baris judul membungkus, bukan memotong. */
+.tk-roti .tk-tray header {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.tk-tops {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.tk-tray header .tk-tops small {
+  margin-left: 0;
+  font: 800 11px var(--body-font);
+  color: var(--ui-ink-soft);
+}
+.tk-tops .tk-sw {
+  height: 34px;
+  min-width: 0;
+  padding: 0 10px;
+}
+.tk-sw.glow {
+  border: 2.5px solid #ffd166;
+  animation: tk-glow 1.3s ease-in-out infinite;
+}
+.tk-roti .tk-pick:disabled {
+  opacity: 0.5;
+}
+
 /* --- pop melayang ---------------------------------------------------------- */
 .tk-pop {
   position: absolute;
@@ -692,6 +801,9 @@
   .tk-cust.glow,
   .tk-slot.glow,
   .tk-pick.glow,
+  .tk-oven.ready,
+  .tk-ovenring.ready,
+  .tk-sw.glow,
   .tk-book-wrap {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;

@@ -5,7 +5,7 @@ import type { EvidenceId } from '../content'
 // x ke kanan, z ke arah kamera. Satu unit kira-kira satu meter; karakter tingginya ~1.2.
 
 export type Scene = 'village' | 'room'
-export type SpotId = EvidenceId | 'house' | 'arcade' | 'photobooth' | 'florist' | 'mochi' | 'roti' | 'laut' | 'kid' | 'in-me' | 'in-letter' | 'in-cake' | 'in-laptop' | 'in-tv' | 'in-door' | 'in-popcorn' | 'bench' | 'ride' | 'antar' | 'rimba' | 'kolam' | 'serangga' | 'bukit' | 'bingkai' | 'layang' | 'festival' | 'kebun' | 'sekar' | 'lapak' | 'papan'
+export type SpotId = EvidenceId | 'house' | 'arcade' | 'photobooth' | 'florist' | 'mochi' | 'roti' | 'laut' | 'kid' | 'in-me' | 'in-letter' | 'in-cake' | 'in-laptop' | 'in-tv' | 'in-door' | 'in-popcorn' | 'in-lemari' | 'bench' | 'ride' | 'antar' | 'rimba' | 'kolam' | 'serangga' | 'bukit' | 'bingkai' | 'layang' | 'festival' | 'kebun' | 'sekar' | 'lapak' | 'papan'
 
 export interface Spot {
   id: SpotId
@@ -437,6 +437,10 @@ export const SEATS: [number, number][] = [
   [0.48, 0.72], // Galih
 ]
 export const GALIH_WAIT: [number, number] = [1.9, -2.2]
+// Fase 5b: lemari Putri menempel dinding kiri, di antara menara kucing (z -1,75) dan gerobak popcorn (z 1,1-1,9).
+// Pintunya menghadap +x. Saat lemari dibuka Putri berdiri di LEMARI_STAND menghadap kamera.
+export const LEMARI = { x: -3.82, z: -0.3 }
+export const LEMARI_STAND: [number, number] = [-2.55, 0.0]
 export const DOOR_Z = 2.3 // pintu keluar di dinding kanan ruang nonton
 const room: Layout = {
   bounds: { x0: -4.1, x1: 4.3, z0: -3.0, z1: 4.7 },
@@ -458,6 +462,7 @@ const room: Layout = {
     { x0: -0.75, x1: 0.75, z0: -0.9, z1: -0.2 }, // meja tamu
     { x0: 3.2, x1: 4.5, z0: -2, z1: -0.4 }, // meja kerja
     { x0: -4.2, x1: -3.1, z0: 1.1, z1: 1.9 }, // gerobak popcorn
+    { x0: -4.2, x1: -3.45, z0: LEMARI.z - 0.55, z1: LEMARI.z + 0.55 }, // Fase 5b: lemari Putri (dinding kiri)
   ],
   spots: [
     { id: 'in-me', at: GALIH_WAIT, stand: [GALIH_WAIT[0], GALIH_WAIT[1] + 1.05], face: Math.PI },
@@ -467,6 +472,7 @@ const room: Layout = {
     { id: 'in-laptop', at: [3.85, -1.2], stand: [2.75, -1.2], face: Math.PI / 2 },
     { id: 'in-popcorn', at: [-3.65, 1.5], stand: [-2.72, 1.5], face: -Math.PI / 2 },
     { id: 'in-door', at: [4.55, DOOR_Z], stand: [3.8, DOOR_Z], face: Math.PI / 2 },
+    { id: 'in-lemari', at: [LEMARI.x + 0.3, LEMARI.z], stand: [LEMARI.x + 1.05, LEMARI.z], face: -Math.PI / 2 },
   ],
 }
 

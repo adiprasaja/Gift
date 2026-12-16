@@ -6,7 +6,9 @@ import type { Look } from './content'
 //
 // TODO(Galih): semua kalimat di file ini DRAF. Silakan disunting; struktur & jumlahnya tidak perlu diubah.
 
-export type ShopId = 'bunga'
+export type ShopId = 'bunga' | 'roti'
+export const SHOP_IDS: ShopId[] = ['bunga', 'roti']
+export const isShop = (v: unknown): v is ShopId => v === 'bunga' || v === 'roti'
 export type PrepKind = 'rangkai' | 'oven' | 'tuang'
 export type SeedKind = 'mawar' | 'tulip' | 'melati' | 'matahari' | 'lavender'
 export type MenuId = SeedKind | 'campur' | 'meja' | 'kering'
@@ -284,6 +286,7 @@ export const SHOP_DECOR: Record<ShopId, ShopDecorSlot[]> = {
       ],
     },
   ],
+  roti: [], // diisi ROTI_DECOR di bawah (Fase 5a)
 }
 export const decorSlotOf = (shop: ShopId, id: string) => SHOP_DECOR[shop].find((s) => s.id === id)
 export const decorPick = (decor: Record<string, string>, s: ShopDecorSlot) => {
@@ -291,16 +294,274 @@ export const decorPick = (decor: Record<string, string>, s: ShopDecorSlot) => {
   return v && s.opts.some((o) => o.id === v) ? v : s.def
 }
 
+// =====================================================================================================================
+// Toko Roti (Fase 5a). Mesin yang SAMA; yang berbeda hanya data di bawah + verba "oven" (shop.ts tapDough/tapOven).
+// Pak Roti titip tokonya tiap sore. Bahan dasar (adonan) tak terbatas; tepung kincir = roti ★ segar (+2 tip).
+// =====================================================================================================================
+export type RotiId = 'sobek' | 'tawar' | 'donat' | 'croissant' | 'pandan' | 'abon' | 'lapis' | 'klepon' | 'onde'
+export type TopId = 'keju' | 'cokelat' | 'meses' | 'kelapa'
+export interface RotiItem {
+  id: RotiId
+  name: string
+  level: number
+  price: number // harga dasar (kecil 3 / istimewa 4); + permintaan 1 + tip 0-2
+  colors: [string, string] // [kulit roti, isi/aksen] (model 3D & ikon 2D)
+  top: TopId // taburan yang "pas" menurut Pak Roti (bintang = tip)
+}
+export const ROTI_MENU: RotiItem[] = [
+  { id: 'sobek', name: 'Roti Sobek', level: 1, price: 3, colors: ['#e0a560', '#f6d9a8'], top: 'cokelat' },
+  { id: 'tawar', name: 'Roti Tawar', level: 1, price: 3, colors: ['#d49455', '#fbf0dc'], top: 'keju' },
+  { id: 'donat', name: 'Donat', level: 2, price: 3, colors: ['#e3a75e', '#ffb3c7'], top: 'meses' },
+  { id: 'croissant', name: 'Croissant', level: 3, price: 4, colors: ['#e9a94e', '#c47a2c'], top: 'cokelat' },
+  { id: 'pandan', name: 'Bolu Pandan', level: 4, price: 4, colors: ['#8fcf7a', '#e9f6dd'], top: 'kelapa' },
+  { id: 'abon', name: 'Roti Abon', level: 5, price: 4, colors: ['#e0a560', '#b0703a'], top: 'keju' },
+  { id: 'lapis', name: 'Kue Lapis', level: 6, price: 4, colors: ['#ff8fb1', '#fff1e0'], top: 'meses' },
+  { id: 'klepon', name: 'Klepon', level: 8, price: 4, colors: ['#5fb35a', '#fbf7ec'], top: 'kelapa' },
+  { id: 'onde', name: 'Onde-onde', level: 9, price: 4, colors: ['#e9b45a', '#fff6dc'], top: 'cokelat' },
+]
+export const ROTI_IDS = ROTI_MENU.map((m) => m.id)
+export const isRoti = (id: unknown): id is RotiId => typeof id === 'string' && ROTI_IDS.includes(id as RotiId)
+export const rotiOf = (id: RotiId) => ROTI_MENU.find((m) => m.id === id)!
+export const TOPS_ROTI: { id: TopId; name: string; color: string; level: number }[] = [
+  { id: 'keju', name: 'Keju', color: '#ffd666', level: 1 },
+  { id: 'cokelat', name: 'Cokelat', color: '#6b3f26', level: 1 },
+  { id: 'meses', name: 'Meses', color: '#3e2418', level: 1 },
+  { id: 'kelapa', name: 'Kelapa parut', color: '#fbf7ec', level: 4 },
+]
+export const topOf = (id: string) => TOPS_ROTI.find((t) => t.id === id)
+/** roti di etalase / oven. Tidak pernah basi atau gosong. */
+export interface Bread {
+  f: RotiId
+  big: false // (bentuk sama dengan buket supaya pelanggan & etalase memakai aturan yang sama; roti tidak punya ukuran)
+  stars: number // 1 polos, 2 bertabur, 3 taburan pas
+  top: TopId | ''
+  fresh?: boolean // tepung kincir = roti ★ segar (tip penuh)
+}
+export const OVEN_SLOTS = 4
+export const BAKE_SEC = 20 // matang dalam 20 dtk waktu nyata (waktu sesi). TIDAK bisa gosong; matang tetap hangat selamanya.
+export interface OvenSlot {
+  f: RotiId
+  fresh: boolean
+  left: number // detik tersisa (0 = matang, hangat, menunggu selamanya)
+}
+export const FLOUR_MAX = 99
+export const breadStars = (f: RotiId, top: TopId | '') => 1 + (top ? 1 : 0) + (top && top === rotiOf(f).top ? 1 : 0)
+
+export type RotiReg = 'pakroti' | 'melati' | 'sekar' | 'pos'
+export const ROTI_REGULARS: Record<RotiReg, Omit<RegDef, 'fav'> & { fav: RotiId }> = {
+  pakroti: {
+    name: 'Pak Roti',
+    fav: 'tawar',
+    look: 'roti',
+    hello: 'Mampir sebentar, ah. Roti tawarnya satu, mau kucoba buatan penerus.',
+    cap: [
+      'Empuknya pas! Ini sekarung tepung kincir, biar rotimu makin harum.',
+      'Dulu aku juga mulai dari roti tawar. Tokonya kutitip ke tangan yang tepat.',
+      'Sepuluh roti tawar, semuanya kubagi ke tetangga. Mereka kira aku yang bikin. Hehe.',
+    ],
+  },
+  melati: {
+    name: 'Bu Melati',
+    fav: 'pandan',
+    look: 'melati',
+    hello: 'Bolu pandan, Nak. Teman minum teh sore di toko bunga.',
+    cap: [
+      'Wangi pandannya sampai ke toko bunga. Bawa tepung ini, ya.',
+      'Kamu merangkai bunga dan memanggang roti. Desa ini beruntung.',
+      'Sepuluh sore minum teh dengan bolumu. Terima kasih sudah menemani, Nak.',
+    ],
+  },
+  sekar: {
+    name: 'Mbak Sekar',
+    fav: 'sobek',
+    look: 'sekar',
+    hello: 'Roti sobek, ya! Buat bekal di kebun.',
+    cap: [
+      'Tepungnya dari kincir kita sendiri. Ini sekarung buatmu!',
+      'Makan roti sobek di bawah kincir itu rasanya seperti liburan.',
+      'Sepuluh bekal! Kebun jadi lebih rajin kusiram karena perutku senang.',
+    ],
+  },
+  pos: {
+    name: 'Pak Pos',
+    fav: 'croissant',
+    look: 'pos',
+    hello: 'Croissant satu. Teman jalan antar surat keliling desa.',
+    cap: [
+      'Remahnya jatuh ke tas surat, tapi tidak apa-apa. Ini tepung titipan kincir.',
+      'Surat-surat jadi wangi mentega. Orang desa sampai bertanya kenapa.',
+      'Sepuluh croissant, sepuluh rute. Kamu teman jalanku paling setia.',
+    ],
+  },
+}
+export const ROTI_REG_IDS = Object.keys(ROTI_REGULARS) as RotiReg[]
+/** hadiah kartu langganan Toko Roti: cap 3 = 2 sak tepung kincir, cap 6 = 20 ✿, cap 10 = 30 ✿ */
+export const ROTI_CAP_GIFT = { 3: 'tepung', 6: 20, 10: 30 } as const
+
+export const ROTI_UNLOCKS: Record<number, string> = {
+  1: 'roti sobek & roti tawar · taburan keju, cokelat, meses',
+  2: 'menu baru: donat',
+  3: 'menu baru: croissant · etalase 7 slot',
+  4: 'menu baru: bolu pandan · taburan kelapa parut',
+  5: 'menu baru: roti abon',
+  6: 'menu baru: kue lapis',
+  7: 'etalase 8 slot',
+  8: 'menu baru: klepon',
+  9: 'menu baru: onde-onde',
+  10: 'pajangan "Piala Roti Terhangat Desa"',
+}
+
+export const ROTI_WANT = [
+  'Ada {x}? Buat sarapan besok.',
+  'Permisi, aku cari {x}. Masih hangat, kan?',
+  '{x} satu, ya. Anakku suka sekali.',
+  'Wanginya kecium dari jalan! Aku mau {x}.',
+  'Boleh {x}? Buat teman minum kopi.',
+  '{x}, Kak. Pelan-pelan saja, aku tunggu.',
+  'Katanya {x} di sini paling empuk se-desa.',
+  'Mau {x} buat dibawa ke rumah nenek.',
+  'Halo! {x} satu untuk bekal sekolah.',
+  'Hari ini pengin {x}. Hujan-hujan begini cocok.',
+  'Aku lihat {x} di etalase kemarin. Ada lagi?',
+  'Satu {x}, ya. Buat oleh-oleh.',
+]
+export const ROTI_ANY = [
+  'Roti apa saja yang hangat, Kak.',
+  'Bebas, Kak. Semua roti di sini enak.',
+  'Pilihkan satu, ya. Aku percaya.',
+  'Yang manis-manis, apa saja boleh.',
+  'Apa saja yang baru keluar oven.',
+  'Satu roti untuk diriku sendiri. Hehe.',
+  'Kejutkan aku, Kak.',
+  'Apa saja, asal buatan Kakak.',
+]
+export const ROTI_TOP_LINES: Record<TopId, string> = {
+  keju: 'Pakai keju, ya.',
+  cokelat: 'Kalau bisa pakai cokelat.',
+  meses: 'Tabur meses, ya, Kak.',
+  kelapa: 'Pakai kelapa parut, ya.',
+}
+export const ROTI_WAIT = [
+  'Aku tunggu ya, nggak buru-buru.',
+  'Santai saja, Kak. Aku duduk dulu, ya.',
+  'Nggak apa-apa, aku tunggu rotinya matang.',
+  'Aku duduk di bangku, ya. Wangi ovennya enak.',
+  'Pelan-pelan saja. Aku nggak ke mana-mana.',
+  'Aku istirahat dulu. Toko ini hangat.',
+]
+export const ROTI_THANKS = [
+  'Makasih, Kak! Masih hangat.',
+  'Wah, persis yang aku mau!',
+  'Empuk sekali. Makasih ya!',
+  'Aku pasti balik lagi.',
+  'Harumnya! Makasih, Kak.',
+  'Nanti kumakan sambil duduk di taman. Hehe.',
+  'Makasih ya, semoga harimu manis.',
+  'Anak-anak pasti senang. Makasih!',
+  'Kak, kamu jago banget.',
+  'Roti dari sini selalu bikin senyum.',
+]
+export const ROTI_BYE = ['Sampai nanti, Kak!', 'Istirahat yang enak, ya!', 'Besok aku mampir lagi.']
+
+/** 6 slot dekor Toko Roti, 3 pilihan berbayar (80-400 ✿) + bawaan. Tersimpan di shop.roti.decor. */
+export const ROTI_DECOR: ShopDecorSlot[] = [
+  {
+    id: 'papan', name: 'Papan nama', where: 'dinding belakang, di atas meja kasir', def: 'kayu',
+    opts: [
+      { id: 'kayu', name: 'Papan kayu', price: 0, sw: ['#b07a4f', '#fff1d6'] },
+      { id: 'gandum', name: 'Papan untai gandum', price: 120, sw: ['#e9c27a', '#fff6dc'] },
+      { id: 'kapur', name: 'Papan tulis kapur', price: 200, sw: ['#3f4a44', '#fbf7f0'] },
+      { id: 'emas', name: 'Papan nama emas', price: 400, sw: ['#e9b949', '#fff6dc'], level: 9 },
+    ],
+  },
+  {
+    id: 'atap', name: 'Tirai & kanopi', where: 'jendela dan kanopi dalam', def: 'krem',
+    opts: [
+      { id: 'krem', name: 'Tirai krem', price: 0, sw: ['#f6ecd8'] },
+      { id: 'merah', name: 'Kanopi garis merah', price: 100, sw: ['#e07a6a', '#fffaf2'] },
+      { id: 'kuning', name: 'Kanopi garis kuning', price: 100, sw: ['#f2c14e', '#fffaf2'] },
+      { id: 'kotak', name: 'Tirai kotak-kotak', price: 180, sw: ['#e8a598', '#fffaf2'] },
+    ],
+  },
+  {
+    id: 'lampu', name: 'Lampu', where: 'langit-langit', def: 'bohlam',
+    opts: [
+      { id: 'bohlam', name: 'Bohlam gantung', price: 0, sw: ['#fff1c9'] },
+      { id: 'rotan', name: 'Lampu anyaman rotan', price: 140, sw: ['#c99a5b', '#ffe9a8'] },
+      { id: 'tembaga', name: 'Lampu tembaga', price: 220, sw: ['#c47a4a', '#ffe9a8'] },
+      { id: 'untai', name: 'Lampu untai hangat', price: 320, sw: ['#ffe9a8', '#ffb25a'] },
+    ],
+  },
+  {
+    id: 'vas', name: 'Toples & keranjang', where: 'meja kasir dan pojok depan', def: 'karung',
+    opts: [
+      { id: 'karung', name: 'Karung tepung', price: 0, sw: ['#efe3c8'] },
+      { id: 'toples', name: 'Toples kaca kue', price: 80, sw: ['#cfe6ff', '#e9a94e'] },
+      { id: 'keranjang', name: 'Keranjang roti rotan', price: 160, sw: ['#c99a5b', '#e0a560'] },
+      { id: 'kue', name: 'Kue tart pajangan', price: 260, sw: ['#fff1e0', '#ff8fb1'] },
+    ],
+  },
+  {
+    id: 'lantai', name: 'Lantai', where: 'seluruh lantai toko', def: 'papan',
+    opts: [
+      { id: 'papan', name: 'Papan kayu', price: 0, sw: ['#c99363'] },
+      { id: 'bata', name: 'Ubin bata merah', price: 160, sw: ['#c86a4f', '#e8a58c'] },
+      { id: 'catur', name: 'Ubin catur krem', price: 200, sw: ['#f6ecd8', '#c48d62'] },
+      { id: 'karpet', name: 'Karpet gandum bulat', price: 240, sw: ['#e9c27a', '#fff6dc'] },
+    ],
+  },
+  {
+    id: 'pajangan', name: 'Pajangan', where: 'dinding kiri', def: 'kosong',
+    opts: [
+      { id: 'kosong', name: 'kosong', price: 0, sw: [] },
+      { id: 'resep', name: 'Pigura resep nenek', price: 90, sw: ['#c48d62', '#fff6e6'] },
+      { id: 'rak', name: 'Rak toples selai', price: 180, sw: ['#e05a4f', '#f2c14e'] },
+      { id: 'jam', name: 'Jam dinding kayu', price: 260, sw: ['#b07a4f', '#fff1d6'] },
+      { id: 'piala', name: 'Piala Roti Terhangat Desa', price: 0, sw: ['#e9b949'], level: 10 },
+    ],
+  },
+]
+SHOP_DECOR.roti = ROTI_DECOR
+
 // ---------------------------------------------------------------------------------------------- definisi toko
+/** satu barang menu, apa pun tokonya (kepala bunga / roti), untuk UI & mesin yang tidak peduli jenisnya */
+export interface AnyItem {
+  id: string
+  name: string
+  level: number
+  colors: string[]
+}
+export interface ShopLines {
+  want: string[]
+  any: string[]
+  wait: string[]
+  thanks: string[]
+  bye: string[]
+}
 export interface ShopDef {
   id: ShopId
   name: string
   prepKind: PrepKind
-  menu: MenuItem[]
-  regulars: Record<string, RegDef>
+  menu: AnyItem[]
+  regulars: Record<string, RegDef | (typeof ROTI_REGULARS)[RotiReg]>
+  regIds: string[]
+  capGift: Record<3 | 6 | 10, string | number>
+  unlocks: Record<number, string>
+  lines: ShopLines
   props: { counter: string; prep: string; display: string } // label untuk UI & adegan
   levels: number[]
 }
 export const SHOPS: Record<ShopId, ShopDef> = {
-  bunga: { id: 'bunga', name: 'Toko Bunga', prepKind: 'rangkai', menu: MENU, regulars: REGULARS, props: { counter: 'meja kasir', prep: 'meja rangkai', display: 'etalase' }, levels: LEVELS },
+  bunga: {
+    id: 'bunga', name: 'Toko Bunga', prepKind: 'rangkai', menu: MENU, regulars: REGULARS, regIds: REG_IDS, capGift: CAP_GIFT, unlocks: UNLOCKS,
+    lines: { want: WANT_LINES, any: ANY_LINES, wait: WAIT_LINES, thanks: THANKS_LINES, bye: BYE_LINES },
+    props: { counter: 'meja kasir', prep: 'meja rangkai', display: 'etalase' }, levels: LEVELS,
+  },
+  roti: {
+    id: 'roti', name: 'Toko Roti', prepKind: 'oven', menu: ROTI_MENU, regulars: ROTI_REGULARS, regIds: ROTI_REG_IDS, capGift: ROTI_CAP_GIFT, unlocks: ROTI_UNLOCKS,
+    lines: { want: ROTI_WANT, any: ROTI_ANY, wait: ROTI_WAIT, thanks: ROTI_THANKS, bye: ROTI_BYE },
+    props: { counter: 'meja kasir', prep: 'oven', display: 'etalase' }, levels: LEVELS,
+  },
 }
+/** nama barang menu toko mana pun */
+export const itemName = (id: string) => (isRoti(id) ? rotiOf(id).name : MENU.find((m) => m.id === id)?.name ?? id)

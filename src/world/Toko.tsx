@@ -3,9 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { LOOKS, type Look } from '../content'
 import { HOOKS } from '../hooks'
-import { levelNow, openMenu as SHOP_MENU, shelfCap, tick, useShop, WALK_IN, type Cust } from '../shop'
-import { decorPick, menuOf, paperOf, ribbonOf, SHOP_DECOR, TOKO_LOOKS } from '../shopData'
+import { isBread, levelNow, openMenuBunga, openMenuRoti, ovenOf, shelfCap, shelfOf, tick, useShop, WALK_IN, type Cust, type Item } from '../shop'
+import { decorPick, menuOf, paperOf, ribbonOf, rotiOf, SHOP_DECOR, TOKO_LOOKS, type Bread, type RotiId, type ShopId } from '../shopData'
 import { useGame, type Bq } from '../store'
+import { useWardrobeLook } from './outfit'
 import { LIVE } from './batch'
 import { Chibi, holdLook, releaseLook } from './Chibi'
 import { build, mergeAll, type Part } from './pieces'
@@ -56,13 +57,15 @@ export const slotAt = (i: number): [number, number, number] => {
   return [SHELF_X0 + col * SHELF_DX, row ? 1.42 : 0.98, row ? -1.62 : -1.24]
 }
 const TABLE: [number, number, number] = [-2.2, 0, -1.55]
+/** Toko Roti: Putri berdiri di depan oven (antara oven & baki adonan) */
+const OVEN_SPOT: [number, number] = [-2.2, -1.3]
 
 // ---------------------------------------------------------------------------------------------- ruangan
 const WALL = '#f6e7d2'
 const WAINS = '#e8c9a6'
 const WOOD = '#c48d62'
 const WOOD_D = '#8a5a3b'
-function roomParts(): Part[] {
+function roomParts(shop: ShopId): Part[] {
   const p: Part[] = []
   // dinding belakang + panel bawah (wainscot) + lis
   p.push({ s: ['box', 8.2, 3.3, 0.16], c: WALL, p: [0, 1.65, -2.7] })
@@ -83,8 +86,10 @@ function roomParts(): Part[] {
   p.push({ s: ['box', 1.8, 1.25, 0.04], c: '#cfe6ff', p: [-1.9, 1.95, -2.6] })
   p.push({ s: ['box', 1.95, 0.08, 0.1], c: WOOD, p: [-1.9, 2.6, -2.56] }, { s: ['box', 1.95, 0.1, 0.16], c: WOOD, p: [-1.9, 1.3, -2.54] })
   p.push({ s: ['box', 0.08, 1.3, 0.1], c: WOOD, p: [-2.86, 1.95, -2.56] }, { s: ['box', 0.08, 1.3, 0.1], c: WOOD, p: [-0.94, 1.95, -2.56] }, { s: ['box', 0.05, 1.25, 0.08], c: WOOD, p: [-1.9, 1.95, -2.56] })
-  // pot kecil di ambang jendela
-  for (let i = 0; i < 3; i++) p.push({ s: ['cyl', 0.09, 0.07, 0.13, 10], c: '#e9876b', p: [-2.5 + i * 0.55, 1.43, -2.48] }, { s: ['ball', 0.1, 8], c: i % 2 ? '#7ccf6c' : '#5fb35a', p: [-2.5 + i * 0.55, 1.56, -2.48] })
+  // pot kecil di ambang jendela (roti: toples kecil)
+  for (let i = 0; i < 3; i++)
+    if (shop === 'roti') p.push({ s: ['cyl', 0.08, 0.08, 0.16, 10], c: '#cfe6ff', p: [-2.5 + i * 0.55, 1.44, -2.48] }, { s: ['cyl', 0.085, 0.085, 0.03, 10], c: ['#e05a4f', '#f2c14e', '#7ccf6c'][i], p: [-2.5 + i * 0.55, 1.53, -2.48] })
+    else p.push({ s: ['cyl', 0.09, 0.07, 0.13, 10], c: '#e9876b', p: [-2.5 + i * 0.55, 1.43, -2.48] }, { s: ['ball', 0.1, 8], c: i % 2 ? '#7ccf6c' : '#5fb35a', p: [-2.5 + i * 0.55, 1.56, -2.48] })
   // balok langit-langit: hanya di tepi (balok tengah menutupi garis pandang ke Putri/etalase)
   for (const x of [-3.6, 3.6]) p.push({ s: ['box', 0.16, 0.16, 5.6], c: WOOD_D, p: [x, 3.22, 0.1] })
 
@@ -100,17 +105,20 @@ function roomParts(): Part[] {
   p.push({ s: ['box', 0.32, 0.18, 0.24], c: '#f6b3c4', p: [0.86, ch + 0.09, -0.32] }, { s: ['box', 0.26, 0.05, 0.12], c: '#fffaf2', p: [0.86, ch + 0.205, -0.36] })
   p.push({ s: ['cyl', 0.055, 0.07, 0.03, 10], c: '#8a5a3b', p: [-0.7, ch + 0.015, -0.05] }, { s: ['ball', 0.055, 10], c: '#e9b949', p: [-0.7, ch + 0.06, -0.05], k: [1, 0.8, 1] })
 
-  // meja rangkai (kiri): daun meja, kaki, gulungan kertas, gelendong pita, gunting
-  const [tx, , tz] = TABLE
-  p.push({ s: ['box', 1.7, 0.07, 0.8], c: '#d9a877', p: [tx, 0.86, tz] })
-  for (const [dx, dz] of [[-0.78, -0.34], [0.78, -0.34], [-0.78, 0.34], [0.78, 0.34]]) p.push({ s: ['box', 0.07, 0.83, 0.07], c: WOOD_D, p: [tx + dx, 0.415, tz + dz] })
-  p.push({ s: ['box', 1.6, 0.05, 0.7], c: WOOD, p: [tx, 0.25, tz] })
-  ;['#f6e7c8', '#ffc4d6', '#cfe6ff', '#d9a877'].forEach((c, i) => p.push({ s: ['cyl', 0.055, 0.055, 0.62, 10], c, p: [tx - 0.55 + i * 0.13, 0.95, tz - 0.22], r: [Math.PI / 2, 0, 0] }))
-  ;['#e05a4f', '#e9b949', '#8f7fc9', '#fffaf2'].forEach((c, i) => p.push({ s: ['cyl', 0.05, 0.05, 0.06, 10], c, p: [tx + 0.32 + i * 0.12, 0.92, tz - 0.2] }))
-  p.push({ s: ['box', 0.5, 0.012, 0.36], c: '#fff6e6', p: [tx, 0.9, tz + 0.12], r: [0, 0.2, 0] })
-  // rak dinding belakang di atas meja rangkai: vas kosong & pita
-  p.push({ s: ['box', 1.4, 0.05, 0.24], c: WOOD, p: [-3.25, 2.15, -2.5] })
-  for (let i = 0; i < 4; i++) p.push({ s: ['cyl', 0.06, 0.05, 0.16, 10], c: ['#cfe6ff', '#ffc4d6', '#fffaf2', '#a8dcc4'][i], p: [-3.75 + i * 0.32, 2.255, -2.48] })
+  if (shop === 'roti') p.push(...ovenParts())
+  else {
+    // meja rangkai (kiri): daun meja, kaki, gulungan kertas, gelendong pita, gunting
+    const [tx, , tz] = TABLE
+    p.push({ s: ['box', 1.7, 0.07, 0.8], c: '#d9a877', p: [tx, 0.86, tz] })
+    for (const [dx, dz] of [[-0.78, -0.34], [0.78, -0.34], [-0.78, 0.34], [0.78, 0.34]]) p.push({ s: ['box', 0.07, 0.83, 0.07], c: WOOD_D, p: [tx + dx, 0.415, tz + dz] })
+    p.push({ s: ['box', 1.6, 0.05, 0.7], c: WOOD, p: [tx, 0.25, tz] })
+    ;['#f6e7c8', '#ffc4d6', '#cfe6ff', '#d9a877'].forEach((c, i) => p.push({ s: ['cyl', 0.055, 0.055, 0.62, 10], c, p: [tx - 0.55 + i * 0.13, 0.95, tz - 0.22], r: [Math.PI / 2, 0, 0] }))
+    ;['#e05a4f', '#e9b949', '#8f7fc9', '#fffaf2'].forEach((c, i) => p.push({ s: ['cyl', 0.05, 0.05, 0.06, 10], c, p: [tx + 0.32 + i * 0.12, 0.92, tz - 0.2] }))
+    p.push({ s: ['box', 0.5, 0.012, 0.36], c: '#fff6e6', p: [tx, 0.9, tz + 0.12], r: [0, 0.2, 0] })
+    // rak dinding belakang di atas meja rangkai: vas kosong & pita
+    p.push({ s: ['box', 1.4, 0.05, 0.24], c: WOOD, p: [-3.25, 2.15, -2.5] })
+    for (let i = 0; i < 4; i++) p.push({ s: ['cyl', 0.06, 0.05, 0.16, 10], c: ['#cfe6ff', '#ffc4d6', '#fffaf2', '#a8dcc4'][i], p: [-3.75 + i * 0.32, 2.255, -2.48] })
+  }
 
   // etalase bertingkat (kanan): 2 papan, rangka, kaki
   for (const [y, z] of [[0.9, -1.24], [1.34, -1.62]]) p.push({ s: ['box', 1.9, 0.06, 0.42], c: '#d9a877', p: [2.38, y, z] })
@@ -124,8 +132,39 @@ function roomParts(): Part[] {
   for (const x of [-3.5, -1.8]) p.push({ s: ['box', 0.07, 0.42, 0.42], c: WOOD_D, p: [x, 0.21, 1.95] })
   p.push({ s: ['box', 1.9, 0.36, 0.06], c: WOOD, p: [-2.65, 0.72, 2.2], r: [-0.12, 0, 0] })
   ;['#ffd6a5', '#cfe6ff', '#ffc4d6'].forEach((c, i) => p.push({ s: ['box', 0.5, 0.06, 0.4], c, p: [SEATS[i][0], 0.48, 1.95] }))
-  // ember bunga di lantai depan meja rangkai: isinya digambar terpisah (menu yang terbuka)
-  for (let i = 0; i < 8; i++) p.push({ s: ['cyl', 0.14, 0.11, 0.3, 12], c: i % 2 ? '#a7c4e0' : '#b9d3e8', p: bucketAt(i, 0.15) }, { s: ['torus', 0.14, 0.012], c: '#7f9fbf', p: bucketAt(i, 0.3), r: [Math.PI / 2, 0, 0] })
+  if (shop === 'roti') {
+    // baki adonan di atas peti kayu rendah depan oven (isinya digambar terpisah: menu yang terbuka)
+    p.push({ s: ['box', 1.95, 0.3, 0.86], c: WOOD, p: [-2.95, 0.15, -0.53] }, { s: ['box', 2.0, 0.04, 0.9], c: '#d9a877', p: [-2.95, 0.32, -0.53] })
+    for (let i = 0; i < 8; i++) p.push({ s: ['box', 0.36, 0.035, 0.3], c: '#b98258', p: bucketAt(i, 0.355) })
+  } else {
+    // ember bunga di lantai depan meja rangkai: isinya digambar terpisah (menu yang terbuka)
+    for (let i = 0; i < 8; i++) p.push({ s: ['cyl', 0.14, 0.11, 0.3, 12], c: i % 2 ? '#a7c4e0' : '#b9d3e8', p: bucketAt(i, 0.15) }, { s: ['torus', 0.14, 0.012], c: '#7f9fbf', p: bucketAt(i, 0.3), r: [Math.PI / 2, 0, 0] })
+  }
+  return p
+}
+
+// ---------------------------------------------------------------------------------------------- oven (Toko Roti)
+/** titik tengah mulut slot oven ke-i (2 × 2, menghadap pelanggan/kamera) */
+export const ovenAt = (i: number): [number, number, number] => [-3.25 + (i % 2) * 0.82, i < 2 ? 1.36 : 0.86, -1.72]
+function ovenParts(): Part[] {
+  const p: Part[] = []
+  // badan oven bata krem + kap, 4 mulut gelap (pintu terbuka), cerobong ke langit-langit
+  p.push({ s: ['box', 1.9, 1.62, 0.95], c: '#e8b89a', p: [-2.84, 0.81, -2.18] })
+  p.push({ s: ['box', 2.0, 0.12, 1.05], c: '#c8775a', p: [-2.84, 1.68, -2.15] })
+  p.push({ s: ['box', 1.94, 0.1, 1.0], c: '#c8775a', p: [-2.84, 0.05, -2.16] })
+  for (let i = 0; i < 4; i++) {
+    const [x, y, z] = ovenAt(i)
+    p.push({ s: ['box', 0.66, 0.36, 0.04], c: '#3a2622', p: [x, y, z - 0.01] })
+    p.push({ s: ['box', 0.72, 0.05, 0.08], c: '#8a5a3b', p: [x, y - 0.2, z + 0.02] })
+    p.push({ s: ['box', 0.72, 0.05, 0.08], c: '#8a5a3b', p: [x, y + 0.2, z + 0.02] })
+    p.push({ s: ['cyl', 0.02, 0.02, 0.3, 6], c: '#e9b949', p: [x, y + 0.26, z + 0.06], r: [0, 0, Math.PI / 2] })
+  }
+  for (let i = 0; i < 6; i++) p.push({ s: ['box', 0.26, 0.08, 0.04], c: i % 2 ? '#d99a7c' : '#dea488', p: [-3.6 + i * 0.3, 0.18 + (i % 3) * 0.02, -1.68] })
+  p.push({ s: ['cyl', 0.16, 0.2, 1.6, 10], c: '#c8775a', p: [-2.84, 2.5, -2.3] })
+  // karung tepung kincir di samping oven + rak loyang di dinding
+  for (let i = 0; i < 2; i++) p.push({ s: ['cyl', 0.2, 0.24, 0.5, 10], c: '#efe3c8', p: [-1.55 + i * 0.05, 0.25, -2.25 + i * 0.45] }, { s: ['ball', 0.17, 8], c: '#f6ecd8', p: [-1.55 + i * 0.05, 0.52, -2.25 + i * 0.45], k: [1, 0.5, 1] })
+  p.push({ s: ['box', 1.4, 0.05, 0.24], c: WOOD, p: [-3.25, 2.15, -2.5] })
+  for (let i = 0; i < 3; i++) p.push({ s: ['cyl', 0.14, 0.14, 0.03, 14], c: '#b9b4ad', p: [-3.7 + i * 0.42, 2.27, -2.5], r: [Math.PI / 2 - 0.2, 0, 0] })
   return p
 }
 /** ember ke-i di depan meja rangkai (2 baris) */
@@ -232,6 +271,96 @@ const D: Record<string, Maker> = {
   },
 }
 
+// dekor Toko Roti (Fase 5a): slot & titik yang SAMA dengan Toko Bunga, isi bertema roti. Masih satu mesh gabungan.
+const DR: Record<string, Maker> = {
+  papan: (o) => {
+    if (o === 'kayu' || o === 'emas') return D.papan(o)
+    const y = 2.9
+    if (o === 'kapur')
+      return [
+        { s: ['box', 2.0, 0.6, 0.06], c: '#8a5a3b', p: [0, y, -2.58] },
+        { s: ['box', 1.84, 0.46, 0.065], c: '#3f4a44', p: [0, y, -2.575] },
+        { s: ['box', 1.2, 0.05, 0.07], c: '#fbf7f0', p: [0, y + 0.08, -2.57] },
+        { s: ['box', 0.8, 0.04, 0.07], c: '#ffd6a5', p: [0, y - 0.07, -2.57] },
+        { s: ['ball', 0.05, 8], c: '#ffb3c7', p: [-0.7, y - 0.12, -2.54] },
+      ]
+    const p: Part[] = [
+      { s: ['box', 1.9, 0.5, 0.06], c: '#e9c27a', p: [0, y, -2.58] },
+      { s: ['box', 1.6, 0.07, 0.065], c: '#fff6dc', p: [0, y + 0.08, -2.575] },
+      { s: ['box', 1.15, 0.06, 0.065], c: '#fff6dc', p: [0, y - 0.06, -2.575] },
+    ]
+    for (const sd of [-1, 1]) for (let k = 0; k < 5; k++) p.push({ s: ['ball', 0.045, 6], c: '#d9a24a', p: [sd * (1.02 + k * 0.02), y - 0.2 + k * 0.1, -2.53], k: [0.7, 1.3, 0.7] })
+    return p
+  },
+  atap: (o) => {
+    if (o === 'krem') return D.atap('krem')
+    const p: Part[] = []
+    if (o === 'kotak') {
+      for (let i = 0; i < 5; i++) {
+        const c = i % 2 ? '#e8a598' : '#fffaf2'
+        p.push({ s: ['box', 0.2, 1.3, 0.04], c, p: [-2.92 + i * 0.07, 1.98, -2.52] }, { s: ['box', 0.2, 1.3, 0.04], c, p: [-0.88 - i * 0.07, 1.98, -2.52] })
+      }
+      p.push({ s: ['cyl', 0.025, 0.025, 2.3, 6], c: WOOD_D, p: [-1.9, 2.66, -2.5], r: [0, 0, Math.PI / 2] })
+      return p
+    }
+    const c = o === 'kuning' ? ['#f2c14e', '#fffaf2'] : ['#e07a6a', '#fffaf2']
+    for (let i = 0; i < 12; i++) p.push({ s: ['box', 0.36, 0.04, 0.9], c: c[i % 2], p: [-1.1 + i * 0.36 + 0.18, 2.55, -2.15], r: [0.32, 0, 0] })
+    for (let i = 0; i < 12; i++) p.push({ s: ['cone', 0.18, 0.14, 3], c: c[i % 2], p: [-1.1 + i * 0.36 + 0.18, 2.36, -1.7], r: [Math.PI, 0, 0] })
+    return p
+  },
+  lampu: (o) => {
+    if (o === 'bohlam') return D.lampu('bohlam')
+    const p: Part[] = []
+    if (o === 'untai') {
+      for (let i = 0; i < 22; i++) {
+        const t = i / 21
+        p.push({ s: ['ball', 0.045, 6], c: i % 2 ? '#ffe9a8' : '#ffb25a', p: [-3.8 + t * 7.6, 2.95 - Math.sin(t * Math.PI * 3) ** 2 * 0.22, -2.5] })
+      }
+      return p
+    }
+    for (const x of [-1.6, 0.3, 2.2]) {
+      p.push({ s: ['cyl', 0.008, 0.008, 0.55, 4], c: '#5a3a28', p: [x, 2.88, 0] })
+      if (o === 'rotan') p.push({ s: ['ball', 0.22, 10], c: '#c99a5b', p: [x, 2.48, 0], k: [1, 0.75, 1] }, { s: ['ball', 0.09, 8], c: '#ffe9a8', p: [x, 2.36, 0] })
+      else p.push({ s: ['cone', 0.24, 0.2, 10], c: '#c47a4a', p: [x, 2.52, 0] }, { s: ['ball', 0.08, 8], c: '#ffe9a8', p: [x, 2.41, 0] })
+    }
+    return p
+  },
+  vas: (o) => {
+    const p: Part[] = []
+    const at: [number, number, number, number][] = [[3.55, 0.35, 0, 1.25], [-3.65, 0.9, 0, 1.1], [-0.92, -0.32, COUNTER_H, 0.5]]
+    for (const [x, z, y, s] of at) {
+      if (o === 'toples') p.push({ s: ['cyl', 0.13 * s, 0.13 * s, 0.32 * s, 12], c: '#cfe6ff', p: [x, y + 0.16 * s, z] }, { s: ['cyl', 0.14 * s, 0.14 * s, 0.05 * s, 12], c: '#e05a4f', p: [x, y + 0.34 * s, z] }, ...[0, 1, 2].map((k): Part => ({ s: ['ball', 0.05 * s, 6], c: '#e9a94e', p: [x + (k - 1) * 0.05 * s, y + (0.08 + k * 0.06) * s, z], k: [1, 0.5, 1] })))
+      else if (o === 'keranjang') p.push({ s: ['cyl', 0.24 * s, 0.18 * s, 0.2 * s, 14], c: '#c99a5b', p: [x, y + 0.1 * s, z] }, { s: ['torus', 0.23 * s, 0.03 * s], c: '#a8743f', p: [x, y + 0.2 * s, z], r: [Math.PI / 2, 0, 0] }, ...[0, 1, 2, 3].map((k): Part => ({ s: ['ball', 0.08 * s, 8], c: '#e0a560', p: [x + Math.cos(k * 1.57) * 0.1 * s, y + 0.23 * s, z + Math.sin(k * 1.57) * 0.1 * s], k: [1, 0.7, 1] })))
+      else if (o === 'kue') p.push({ s: ['cyl', 0.06 * s, 0.1 * s, 0.12 * s, 10], c: '#fffaf2', p: [x, y + 0.06 * s, z] }, { s: ['cyl', 0.2 * s, 0.2 * s, 0.16 * s, 18], c: '#fff1e0', p: [x, y + 0.2 * s, z] }, { s: ['cyl', 0.205 * s, 0.205 * s, 0.04 * s, 18], c: '#ff8fb1', p: [x, y + 0.27 * s, z] }, ...[0, 1, 2, 3, 4].map((k): Part => ({ s: ['ball', 0.03 * s, 6], c: '#e63950', p: [x + Math.cos(k * 1.26) * 0.13 * s, y + 0.31 * s, z + Math.sin(k * 1.26) * 0.13 * s] })))
+      else p.push({ s: ['cyl', 0.18 * s, 0.2 * s, 0.34 * s, 10], c: '#efe3c8', p: [x, y + 0.17 * s, z] }, { s: ['ball', 0.16 * s, 8], c: '#f6ecd8', p: [x, y + 0.35 * s, z], k: [1, 0.5, 1] }, { s: ['torus', 0.17 * s, 0.015 * s], c: '#c48d62', p: [x, y + 0.3 * s, z], r: [Math.PI / 2, 0, 0] })
+    }
+    return p
+  },
+  lantai: (o) => {
+    if (o === 'papan' || o === 'catur') return D.lantai(o)
+    if (o === 'bata') {
+      const p: Part[] = []
+      for (let ix = 0; ix < 16; ix++) for (let iz = 0; iz < 14; iz++) p.push({ s: ['box', 0.48, 0.02, 0.38], c: (ix * 3 + iz) % 4 === 0 ? '#d47a5e' : (ix + iz) % 2 ? '#c86a4f' : '#cf7357', p: [-3.8 + ix * 0.5 + (iz % 2) * 0.25, 0.01, -2.4 + iz * 0.4] })
+      return p
+    }
+    const p = D.lantai('papan')
+    p.push({ s: ['cyl', 1.2, 1.2, 0.025, 32], c: '#e9c27a', p: [0, 0.03, 1.15] }, { s: ['cyl', 1.0, 1.0, 0.026, 32], c: '#fff6dc', p: [0, 0.032, 1.15] })
+    for (let k = 0; k < 8; k++) p.push({ s: ['ball', 0.09, 8], c: k % 2 ? '#d9a24a' : '#e9c27a', p: [Math.cos(k * 0.785) * 0.78, 0.035, 1.15 + Math.sin(k * 0.785) * 0.78], k: [0.6, 0.2, 1.3], r: [0, -k * 0.785, 0] })
+    return p
+  },
+  pajangan: (o) => {
+    const x = -4.0
+    if (o === 'jam' || o === 'piala') return D.pajangan(o)
+    if (o === 'resep') return [{ s: ['box', 0.05, 0.8, 0.7], c: WOOD, p: [x, 1.85, -0.4] }, { s: ['box', 0.055, 0.66, 0.56], c: '#fff6e6', p: [x + 0.01, 1.85, -0.4] }, ...[0, 1, 2, 3].map((k): Part => ({ s: ['box', 0.06, 0.03, 0.36 - (k % 2) * 0.12], c: '#8a5a3b', p: [x + 0.04, 2.05 - k * 0.12, -0.4] }))]
+    if (o === 'rak') {
+      const p: Part[] = [{ s: ['box', 0.26, 0.05, 1.3], c: WOOD, p: [x + 0.12, 1.7, -0.3] }]
+      for (let k = 0; k < 4; k++) p.push({ s: ['cyl', 0.07, 0.07, 0.16, 10], c: ['#e05a4f', '#f2c14e', '#8f5fb8', '#e9876b'][k], p: [x + 0.13, 1.81, -0.82 + k * 0.34] }, { s: ['cyl', 0.075, 0.075, 0.03, 10], c: '#fffaf2', p: [x + 0.13, 1.9, -0.82 + k * 0.34] })
+      return p
+    }
+    return []
+  },
+}
+
 // ---------------------------------------------------------------------------------------------- buket (etalase & dipegang)
 const STAR = '#ffd166'
 export function bouquetParts(b: Bq): Part[] {
@@ -266,18 +395,82 @@ export function bouquetParts(b: Bq): Part[] {
   if (b.fresh) p.push({ s: ['ball', 0.028, 6], c: STAR, p: [0.1 * s, 0.42 * s, 0.04] }, { s: ['cone', 0.02, 0.05, 4], c: STAR, p: [0.1 * s, 0.46 * s, 0.04] })
   return p
 }
+// ---------------------------------------------------------------------------------------------- roti (Fase 5a)
+// model prosedural kecil cel anime dari bentuk dasar (warna-verteks, material toon yang SAMA): 0 shader/tekstur baru
+const TOP_C: Record<string, string> = { keju: '#ffd666', cokelat: '#6b3f26', meses: '#3e2418', kelapa: '#fbf7ec' }
+/** roti di atas piring kecil; `raw` = adonan di oven (pucat, belum mengembang) */
+export function breadParts(b: Pick<Bread, 'f' | 'top' | 'fresh'>, raw = false): Part[] {
+  const m = rotiOf(b.f)
+  const c0 = raw ? '#f3dfbf' : m.colors[0]
+  const c1 = raw ? '#f7e9d0' : m.colors[1]
+  const p: Part[] = [{ s: ['cyl', 0.15, 0.13, 0.025, 14], c: raw ? '#7a6a62' : '#fffaf2', p: [0, 0.012, 0] }]
+  let topY = 0.12
+  switch (b.f) {
+    case 'sobek':
+      for (let i = 0; i < 4; i++) p.push({ s: ['ball', 0.068, 8], c: c0, p: [(i % 2 ? 1 : -1) * 0.055, 0.075, (i < 2 ? 1 : -1) * 0.05], k: [1, 0.78, 1] })
+      p.push({ s: ['ball', 0.04, 6], c: c1, p: [0, 0.1, 0] })
+      topY = 0.13
+      break
+    case 'tawar':
+      p.push({ s: ['box', 0.22, 0.12, 0.13], c: c1, p: [0, 0.085, 0] }, { s: ['ball', 0.11, 10], c: c0, p: [0, 0.15, 0], k: [1.05, 0.45, 0.62] })
+      topY = 0.19
+      break
+    case 'donat':
+      p.push({ s: ['torus', 0.072, 0.038], c: c0, p: [0, 0.06, 0], r: [Math.PI / 2, 0, 0] }, { s: ['torus', 0.07, 0.03], c: raw ? c0 : c1, p: [0, 0.08, 0], r: [Math.PI / 2, 0, 0], k: [1, 1, 0.6] })
+      topY = 0.1
+      break
+    case 'croissant':
+      for (let i = 0; i < 5; i++) {
+        const a = -1.1 + i * 0.55
+        const r = i === 2 ? 0.06 : i === 1 || i === 3 ? 0.05 : 0.035
+        p.push({ s: ['ball', r, 8], c: i % 2 ? c1 : c0, p: [Math.sin(a) * 0.09, 0.05 + r * 0.6, Math.cos(a) * 0.05 - 0.02], k: [1, 0.8, 1] })
+      }
+      topY = 0.12
+      break
+    case 'pandan':
+      p.push({ s: ['cyl', 0.1, 0.11, 0.12, 14], c: c0, p: [0, 0.085, 0] }, { s: ['cyl', 0.1, 0.1, 0.012, 14], c: c1, p: [0, 0.148, 0] }, { s: ['cyl', 0.025, 0.025, 0.014, 8], c: '#5a8f4a', p: [0, 0.152, 0] })
+      topY = 0.16
+      break
+    case 'abon':
+      p.push({ s: ['ball', 0.1, 10], c: c0, p: [0, 0.08, 0], k: [1, 0.72, 1] })
+      for (let k = 0; k < 5; k++) p.push({ s: ['ball', 0.04, 6], c: raw ? c0 : c1, p: [Math.cos(k * 1.26) * 0.04, 0.14, Math.sin(k * 1.26) * 0.04], k: [1, 0.5, 1] })
+      topY = 0.16
+      break
+    case 'lapis':
+      for (let k = 0; k < 6; k++) p.push({ s: ['box', 0.17, 0.024, 0.12], c: k % 2 ? c1 : c0, p: [0, 0.037 + k * 0.024, 0] })
+      topY = 0.18
+      break
+    case 'klepon':
+    case 'onde':
+      for (let k = 0; k < 3; k++) p.push({ s: ['ball', 0.048, 8], c: c0, p: [Math.cos(k * 2.09) * 0.055, 0.07, Math.sin(k * 2.09) * 0.055] })
+      if (!raw) for (let k = 0; k < 6; k++) p.push({ s: ['ball', 0.012, 4], c: c1, p: [Math.cos(k * 1.05) * 0.06, 0.1 + (k % 2) * 0.01, Math.sin(k * 1.05) * 0.06] })
+      topY = 0.11
+      break
+  }
+  if (!raw && b.top) {
+    const c = TOP_C[b.top]
+    if (b.top === 'cokelat') p.push({ s: ['ball', 0.07, 8], c, p: [0, topY - 0.005, 0], k: [1, 0.25, 0.9] })
+    else for (let k = 0; k < 7; k++) p.push({ s: b.top === 'kelapa' ? ['ball', 0.014, 4] : ['box', b.top === 'keju' ? 0.03 : 0.022, 0.012, 0.012], c, p: [Math.cos(k * 0.9) * (0.02 + (k % 3) * 0.018), topY, Math.sin(k * 0.9) * (0.02 + (k % 3) * 0.018)], r: [0, k * 0.7, 0] })
+  }
+  if (!raw && b.fresh) p.push({ s: ['ball', 0.028, 6], c: STAR, p: [0.11, topY + 0.06, 0.04] }, { s: ['cone', 0.02, 0.05, 4], c: STAR, p: [0.11, topY + 0.1, 0.04] })
+  return p
+}
+/** satu-satunya jalur dari barang toko → potongan 3D: roti TIDAK boleh lewat bouquetParts (menuOf(roti) = undefined → crash Canvas) */
+// eslint-disable-next-line react-refresh/only-export-components -- diekspor untuk tes regresi tokoparts
+export const itemParts = (b: Item) => (isBread(b) ? breadParts(b) : bouquetParts(b))
+
 const heldCache = new Map<string, ReturnType<typeof mergeAll>>()
-const bqKey = (b: Bq) => `${b.f}|${b.big}|${b.paper}|${b.ribbon}|${b.fresh ? 1 : 0}`
-function heldMesh(b: Bq) {
+const bqKey = (b: Item) => (isBread(b) ? `${b.f}|${b.top}|${b.fresh ? 1 : 0}` : `${b.f}|${b.big}|${b.paper}|${b.ribbon}|${b.fresh ? 1 : 0}`)
+function heldMesh(b: Item) {
   const k = bqKey(b)
   let m = heldCache.get(k)
   if (!m) {
-    m = mergeAll([build(bouquetParts(b))])
+    m = mergeAll([build(itemParts(b))])
     heldCache.set(k, m)
   }
   return m!
 }
-function BqMesh({ b, scale = 1, lift = 0 }: { b: Bq; scale?: number; lift?: number }) {
+function BqMesh({ b, scale = 1, lift = 0 }: { b: Item; scale?: number; lift?: number }) {
   const m = heldMesh(b)
   return <mesh geometry={m.geometry} material={m.material} scale={scale} position={[0, -0.1 + lift, 0.02]} userData={LIVE} />
 }
@@ -357,12 +550,17 @@ function Customer({ c }: { c: Cust }) {
   )
 }
 
-/** Putri: di balik meja kasir; pindah ke meja rangkai saat merangkai; pose hold saat menyerahkan buket */
-function Putri() {
+/** Putri: di balik meja kasir; pindah ke meja rangkai / oven saat menyiapkan; pose hold saat menyerahkan barang */
+function Putri({ shop }: { shop: ShopId }) {
   const ref = useRef<THREE.Group>(null)
   const st = useRef({ x: SPOT.putri[0], z: SPOT.putri[1], speed: 0, yaw: 0 })
   const [atTable, setAtTable] = useState(false)
-  const [holding, setHolding] = useState<Bq | null>(null)
+  const [holding, setHolding] = useState<Item | null>(null)
+  const meja = shop === 'roti' ? OVEN_SPOT : SPOT.meja
+  // celemek toko (lemari Fase 5b): dipakai otomatis di toko ini kalau sudah dibeli; look tetap & dipin
+  const look = useWardrobeLook(shop)
+  // hook uji (dev / --mode hooks): look Putri yang sedang dipakai di toko (cek celemek otomatis di tools/lemari-flow.mjs)
+  if (HOOKS) Object.assign(window, { __putriLook: look })
   useFrame((_, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05)
     const g = ref.current
@@ -376,7 +574,7 @@ function Putri() {
     if (table !== atTable) setAtTable(table)
     const want = giving ? r.give!.bq : null
     if (want !== holding) setHolding(want)
-    const [gx, gz] = table ? SPOT.meja : SPOT.putri
+    const [gx, gz] = table ? meja : SPOT.putri
     const S = st.current
     const d = Math.hypot(gx - S.x, gz - S.z)
     let moving = false
@@ -392,6 +590,8 @@ function Putri() {
     const p = key ? custPos.get(key) : null
     if (moving) face = Math.atan2(gx - S.x, gz - S.z)
     else if (p) face = THREE.MathUtils.clamp(Math.atan2(p.x - S.x, p.z - S.z), -0.9, 0.9)
+    // di depan oven: badan menoleh ke oven, separuh ke kamera (wajah tetap terlihat)
+    else if (table && shop === 'roti') face = -2.3
     let dy = face - S.yaw
     dy = Math.atan2(Math.sin(dy), Math.cos(dy))
     S.yaw += dy * (1 - Math.exp(-8 * dt))
@@ -403,7 +603,7 @@ function Putri() {
   })
   return (
     <group ref={ref} position={[SPOT.putri[0], DAIS_H, SPOT.putri[1]]} userData={LIVE} name="putri-toko">
-      <Chibi look={LOOKS.her} speed={() => st.current.speed} act={atTable && !holding ? 'knead' : undefined} hold={holding ? <BqMesh b={holding} scale={1.4} lift={0.12} /> : undefined} attend={() => null} />
+      <Chibi look={look} speed={() => st.current.speed} act={atTable && !holding ? 'knead' : undefined} hold={holding ? <BqMesh b={holding} scale={isBread(holding) ? 1.6 : 1.4} lift={isBread(holding) ? 0.02 : 0.12} /> : undefined} attend={() => null} />
     </group>
   )
 }
@@ -442,33 +642,50 @@ function Merged({ parts, name, cast = true }: { parts: Part[][]; name: string; c
   return <mesh geometry={m.geometry} material={m.material} castShadow={cast} receiveShadow name={name} />
 }
 
-function Room() {
-  const parts = useMemo(() => [roomParts()], [])
+function Room({ shop }: { shop: ShopId }) {
+  const parts = useMemo(() => [roomParts(shop)], [shop])
   return <Merged parts={parts} name="toko-ruang" />
 }
 
-/** isi ember: kepala bunga tiap menu yang terbuka (bahan dasar tak terbatas) */
-function Buckets() {
-  const recipes = useGame((s) => s.shop.bunga?.recipes.join(','))
-  const served = useGame((s) => s.shop.bunga?.served ?? 0)
+/**
+ * isi ember (bunga) / baki adonan (roti): satu per menu yang terbuka (bahan dasar tak terbatas). Roti: ditambah isi
+ * oven (adonan pucat saat memanggang, roti matang saat siap) — SATU mesh, dibangun ulang hanya saat slot berganti
+ * keadaan (kosong/memanggang/matang), bukan tiap detik hitung mundur.
+ */
+function Prep({ shop }: { shop: ShopId }) {
+  const recipes = useGame((s) => s.shop[shop]?.recipes.join(','))
+  const served = useGame((s) => s.shop[shop]?.served ?? 0)
+  const oven = useGame((s) => (shop === 'roti' ? ovenOf(s).map((o) => (o ? `${o.f}:${o.left > 0 ? 'b' : 'r'}:${o.fresh ? '*' : ''}` : '-')).join(',') : ''))
   const parts = useMemo(() => {
     void recipes
     void served
-    const open = SHOP_MENU()
     const p: Part[] = []
-    open.forEach((m, i) => {
-      const [x, , z] = bucketAt(i)
-      p.push({ s: ['ball', 0.14, 8], c: '#5fa84a', p: [x, 0.34, z], k: [1, 0.5, 1] })
-      for (let k = 0; k < 6; k++) p.push({ s: ['ball', m.id === 'melati' ? 0.04 : 0.055, 8], c: m.colors[k % m.colors.length], p: [x + Math.cos(k * 1.05) * 0.08, 0.42 + (k % 2) * 0.05, z + Math.sin(k * 1.05) * 0.08] })
-    })
+    if (shop === 'roti') {
+      openMenuRoti().forEach((m, i) => {
+        const [x, , z] = bucketAt(i)
+        for (let k = 0; k < 3; k++) p.push({ s: ['ball', 0.055, 8], c: '#f3dfbf', p: [x - 0.09 + k * 0.09, 0.405, z], k: [1, 0.7, 1] })
+        p.push({ s: ['ball', 0.035, 6], c: m.colors[0], p: [x, 0.43, z + 0.09] }) // contoh warna menu di depan baki
+      })
+      oven.split(',').forEach((s, i) => {
+        if (s === '-') return
+        const [f, st, fr] = s.split(':') as [RotiId, string, string]
+        const [x, y, z] = ovenAt(i)
+        for (const q of breadParts({ f, top: '', fresh: fr === '*' }, st === 'b')) p.push({ ...q, p: [q.p[0] + x, q.p[1] + y - 0.17, q.p[2] + z - 0.12] })
+      })
+    } else
+      openMenuBunga().forEach((m, i) => {
+        const [x, , z] = bucketAt(i)
+        p.push({ s: ['ball', 0.14, 8], c: '#5fa84a', p: [x, 0.34, z], k: [1, 0.5, 1] })
+        for (let k = 0; k < 6; k++) p.push({ s: ['ball', m.id === 'melati' ? 0.04 : 0.055, 8], c: m.colors[k % m.colors.length], p: [x + Math.cos(k * 1.05) * 0.08, 0.42 + (k % 2) * 0.05, z + Math.sin(k * 1.05) * 0.08] })
+      })
     return [p]
-  }, [recipes, served])
+  }, [recipes, served, oven, shop])
   return <Merged parts={parts} name="toko-ember" cast={false} />
 }
 
-function ShelfStock() {
-  const shelf = useGame((s) => s.lapak.shelf)
-  const m = useMemo(() => mergeAll(shelf.map((b, i) => build(bouquetParts(b), slotAt(i), 0))), [shelf])
+function ShelfStock({ shop }: { shop: ShopId }) {
+  const shelf = useGame((s) => shelfOf(shop, s))
+  const m = useMemo(() => mergeAll(shelf.map((b, i) => build(itemParts(b), slotAt(i), 0))), [shelf])
   const gl = useThree((s) => s.gl)
   useEffect(() => () => m?.geometry.dispose(), [m])
   useEffect(() => void (gl.shadowMap.needsUpdate = true), [m, gl])
@@ -476,9 +693,9 @@ function ShelfStock() {
   return <mesh geometry={m.geometry} material={m.material} castShadow receiveShadow name="toko-etalase" userData={LIVE} />
 }
 
-function ShopDecor() {
-  const decor = useGame((s) => s.shop.bunga?.decor)
-  const parts = useMemo(() => SHOP_DECOR.bunga.map((sl) => D[sl.id]?.(decorPick(decor ?? {}, sl)) ?? []), [decor])
+function ShopDecor({ shop }: { shop: ShopId }) {
+  const decor = useGame((s) => s.shop[shop]?.decor)
+  const parts = useMemo(() => SHOP_DECOR[shop].map((sl) => (shop === 'roti' ? DR : D)[sl.id]?.(decorPick(decor ?? {}, sl)) ?? []), [decor, shop])
   return <Merged parts={parts} name="toko-dekor" />
 }
 
@@ -560,7 +777,8 @@ function anchorOf(id: string, r: ReturnType<typeof useShop.getState>): THREE.Vec
     return aw.set(p.x, kind === 'h' ? (sit ? 1.25 : 1.62) : sit ? 0.55 : 0.72, p.z)
   }
   if (kind === 'shelf') return aw.set(...slotAt(Number(rest))).setY(slotAt(Number(rest))[1] + 0.2)
-  if (kind === 'meja') return aw.set(TABLE[0], 0.95, TABLE[2] + 0.45)
+  if (kind === 'oven') return aw.set(...ovenAt(Number(rest)))
+  if (kind === 'meja') return r.shop === 'roti' ? aw.set(-2.84, 1.95, -1.7) : aw.set(TABLE[0], 0.95, TABLE[2] + 0.45)
   if (kind === 'ember') return aw.set(-2.95, 0.4, -0.4)
   if (kind === 'putri') return aw.set(SPOT.putri[0], 1.75 + DAIS_H, SPOT.putri[1])
   if (kind === 'etalase') return aw.set(2.4, 1.85, -1.4)
@@ -627,19 +845,21 @@ export default function TokoWorld() {
   })
   useEffect(() => () => Object.values(TOKO_LOOKS).forEach(releaseLook), [])
   const custs = useShop((r) => r.custs)
+  // toko yang dibuka (Bunga / Roti): adegan, lampu, kamera, & look pelanggan SAMA; isi ditukar lewat data
+  const shop = useShop((r) => r.shop)
   const gl = useThree((s) => s.gl)
   useEffect(() => {
     gl.shadowMap.needsUpdate = true
-  }, [gl])
+  }, [gl, shop])
   if (HOOKS) Object.assign(window, { __tokoScene: { custPos, levelNow, shelfCap } })
   return (
     <>
       <Lights />
-      <Room />
-      <Buckets />
-      <ShopDecor />
-      <ShelfStock />
-      <Putri />
+      <Room shop={shop} />
+      <Prep shop={shop} />
+      <ShopDecor shop={shop} />
+      <ShelfStock shop={shop} />
+      <Putri key={shop} shop={shop} />
       {custs.map((c) => (
         <Customer key={c.key} c={c} />
       ))}
