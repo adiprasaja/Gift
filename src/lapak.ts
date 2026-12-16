@@ -4,16 +4,19 @@ import { earnGift, earnSale } from './econ'
 import { SHOP0, type ShopSave } from './migrate'
 import { clock, dayDiff, dayKey, pickOf, rngOf } from './rng'
 import { LAPAK0, useGame, type BoardOrder, type Bq, type LapakSave, type Plot, type SeedId } from './store'
+import { isMenu, LEVELS, levelOf, menuOf, PAPERS, REG_IDS, REGULARS, RIBBONS, SHELF_CAP, type MenuId, type RegId } from './shopData'
 
-// Fase 1 "dunia harian" (PLAN-dunia-harian.md B0/B1/B2/C2): kebun Bukit Kincir + Lapak Bunga + pelanggan tetap
-// + papan pesanan + cuaca harian. Tanpa three.js supaya UI & bot tes bisa memakainya langsung.
+// Fase 1 "dunia harian" (PLAN-dunia-harian.md B0/B1/B2/C2): kebun Bukit Kincir + papan pesanan + cuaca harian.
+// Cozy v2 Fase 3: jualan & rangkai pindah ke mesin toko (shop.ts + adegan 3D Toko Bunga). File ini tetap memegang
+// kebun, papan pesanan, kabar desa, harga, dan etalase (lapak.shelf) supaya simpanan lama tidak berubah bentuk.
+// Tanpa three.js supaya UI & bot tes bisa memakainya langsung.
 //
 // ATURAN KERAS (arah Galih: COZY):
 //  - tidak ada yang layu, basi, kedaluwarsa, hilang, atau marah. Tanaman & pesanan menunggu selamanya.
 //  - tanpa timer. Harga tetap. Bintang hanya MENAMBAH tip, tidak pernah mengurangi harga.
 //  - absen tidak dihukum dan tidak "dibayar": kembali setelah lama = satu hadiah kecil tetap.
 //  - jam perangkat dimundurkan: diam (tidak ada yang berubah). Dimajukan: tanaman paling banyak sampai "siap panen".
-//  - lapak TIDAK pernah menulis store.bouquet / store.cake (dipakai cerita). Semua di store.lapak.
+//  - lapak TIDAK pernah menulis store.bouquet / store.cake (dipakai cerita). Semua di store.lapak / store.shop.
 //  - terbuka setelah cerita tamat (`concluded`), sama seperti festival.
 
 export const FARM_SEEDS: Record<SeedId, { name: string; need: number; price: number; yield: number; color: string; center: string; level: number }> = {
@@ -27,37 +30,19 @@ export const FARM_SEEDS: Record<SeedId, { name: string; need: number; price: num
 }
 export const SEED_IDS = Object.keys(FARM_SEEDS) as SeedId[]
 export const MAX_STACK = 99
-export const SHELF_MAX = 6
+/** batas simpanan etalase (slot yang terpakai bergantung level toko: shelfMax di shopData.ts) */
+export const SHELF_MAX = SHELF_CAP
 export const BOARD_MAX = 3
-// harga dasar per pelanggan dalam kelopak ✿ (cozy v2): kecil 3, besar 5, +1 kalau pelanggan minta bunga tertentu
-// → dasar 3-6, ditambah tip 0-2 dari bintang. Semua masuk batas jualan harian (econ.ts earnSale).
+// harga dasar per pelanggan dalam kelopak ✿ (cozy v2): kecil 3, besar 5, +1 kalau pelanggan minta barang tertentu
+// → dasar 3-6, ditambah tip 0-2 (bintang dari pasangan kertas/pita, atau buket ★ segar dari kebun).
+// Semua masuk batas jualan harian (econ.ts earnSale).
 export const PRICE = { kecil: 3, besar: 5 } as const
 export const STEMS = { kecil: 3, besar: 5 } as const
-// level toko naik dari jumlah pelanggan dilayani (bukan dari uang), tidak pernah turun
-export const LEVELS = [0, 10, 25, 50, 90]
-export const levelOf = (served: number) => LEVELS.filter((n) => served >= n).length
+// level toko 1-10 dari jumlah pelanggan dilayani (bukan dari uang), tidak pernah turun. Tabel di shopData.ts.
+export { LEVELS, levelOf }
 export const plotsOf = (served: number) => (levelOf(served) >= 3 ? 9 : 6)
-// kertas & pita lapak (terpisah dari pilihan buket cerita)
-export const LAPAK_PAPERS = [
-  { id: 'krem', name: 'Krem', color: '#f6e7c8' },
-  { id: 'pink', name: 'Pink', color: '#ffc4d6' },
-  { id: 'biru', name: 'Biru Muda', color: '#cfe6ff' },
-  { id: 'kraft', name: 'Kraft', color: '#d9a877' },
-]
-export const LAPAK_RIBBONS = [
-  { id: 'merah', name: 'Merah', color: '#e05a4f' },
-  { id: 'emas', name: 'Emas', color: '#e9b949' },
-  { id: 'ungu', name: 'Ungu', color: '#8f7fc9' },
-  { id: 'putih', name: 'Putih', color: '#fffaf2' },
-]
-// pasangan yang "pas" menurut Bu Melati: memberi bintang ke-3 (= tip lebih). Selalu ditampilkan sebagai petunjuk.
-export const MATCH: Record<SeedId, [string, string]> = {
-  mawar: ['krem', 'emas'],
-  tulip: ['biru', 'putih'],
-  melati: ['kraft', 'putih'],
-  matahari: ['biru', 'merah'],
-  lavender: ['krem', 'ungu'],
-}
+export const LAPAK_PAPERS = PAPERS
+export const LAPAK_RIBBONS = RIBBONS
 
 // Bisa ditimpa bot tes (jam palsu). Dipakai SEMUA fungsi lapak (dan cuaca, misi, dompet) supaya "hari +1/+7/+30"
 // bisa disimulasikan. Tinggal di rng.ts supaya econ.ts/daily.ts memakai jam yang sama tanpa impor melingkar.
@@ -80,25 +65,18 @@ export const weatherNow = () => useWeather.getState().force ?? weatherOf(clock.t
 if (HOOKS && !('__weather' in window)) Object.assign(window, { __weather: useWeather })
 
 // ---------------------------------------------------------------------------------------------- pelanggan tetap
-export type RegId = 'rara' | 'bima' | 'bintang' | 'kakek'
-export const REGULARS: Record<RegId, { name: string; fav: SeedId; hello: string; gifts: [string, string] }> = {
-  // TODO(Galih): 8 kalimat kartu langganan (level 3 & 5) — ini draf, silakan diganti
-  rara: { name: 'Dek Rara', fav: 'tulip', hello: 'Kak, ada tulip? Buat Ibu di rumah.', gifts: ['Ibu suka banget tulipnya! Ini bibit lavender dari kebun Ibu, buat Kakak.', 'Kak, aku mau jadi tukang bunga juga kalau besar. Boleh, kan?'] },
-  bima: { name: 'Mas Bima', fav: 'mawar', hello: 'Mawar satu buket, ya. Jangan bilang siapa-siapa.', gifts: ['Buketnya diterima! Eh, maksudku... makasih. Ini, bibit buat lapakmu.', 'Kalau nanti aku nikah, buketnya pesan di sini. Janji.'] },
-  bintang: { name: 'Dek Bintang', fav: 'matahari', hello: 'Bunga matahari! Biar layanganku ada temennya.', gifts: ['Bunga matahari di kamarku menghadap jendela terus. Lucu! Ini buat Kakak.', 'Kak, layangan sama bunga matahari sama-sama suka langit, ya.'] },
-  kakek: { name: 'Kakek Laut', fav: 'melati', hello: 'Melati, Nak. Nenek dulu suka melati.', gifts: ['Wanginya persis seperti dulu. Terima kasih, Nak. Bawa bibit ini.', 'Kakek taruh melatinya di perahu. Biar laut juga kebagian wangi.'] },
-}
-export const REG_IDS = Object.keys(REGULARS) as RegId[]
-const WALKERS = ['Pak Pos', 'Bu Melati', 'Pak Roti', 'Kak Rimba', 'Tetangga']
+// (data, kesukaan & kalimat kartu langganan di shopData.ts; dipakai bersama mesin toko)
+export { REGULARS, REG_IDS }
+export type { RegId }
 
 // ---------------------------------------------------------------------------------------------- dasar
 type G = ReturnType<typeof useGame.getState>
 export const lapakOpen = (g: G) => g.flags.includes('concluded')
 // cozy v2: pelanggan dilayani & kartu langganan tinggal di shop.bunga (migrate.ts). lp() tetap menampilkannya sebagai
-// L.served / L.regs supaya UI lapak tidak berubah; put() meneruskan dua kunci itu ke shop.bunga.
+// L.served / L.regs supaya kebun & kabar tidak berubah; put() meneruskan dua kunci itu ke shop.bunga.
 export const withShop = (L: LapakSave, b: ShopSave = SHOP0): LapakSave => ({ ...L, served: b.served, regs: b.regs })
 export const lp = (g: G = useGame.getState()): LapakSave => withShop(g.lapak ?? LAPAK0, g.shop?.bunga)
-const put = ({ served, regs, ...p }: Partial<LapakSave>) =>
+export const put = ({ served, regs, ...p }: Partial<LapakSave>) =>
   useGame.setState((s) => {
     const b = { ...SHOP0, ...s.shop?.bunga }
     return {
@@ -107,9 +85,10 @@ const put = ({ served, regs, ...p }: Partial<LapakSave>) =>
     }
   })
 const clampN = (n: number) => Math.max(0, Math.min(MAX_STACK, Math.floor(n)))
-const addTo = (rec: Partial<Record<SeedId, number>>, k: SeedId, n: number) => ({ ...rec, [k]: clampN((rec[k] ?? 0) + n) })
+export const addTo = (rec: Partial<Record<SeedId, number>>, k: SeedId, n: number) => ({ ...rec, [k]: clampN((rec[k] ?? 0) + n) })
 export const ready = (p: Plot) => !!p.s && p.g >= FARM_SEEDS[p.s].need
-
+/** resep/bibit terbuka: dari level toko ATAU dari daftar resep yang sudah pernah terbuka (migrasi level lama, R13) */
+export const seedOpen = (s: SeedId, g: G = useGame.getState()) => levelOf(lp(g).served) >= FARM_SEEDS[s].level || !!g.shop?.bunga?.recipes?.includes(s)
 
 /** Mulai lapak pertama kali (setelah tamat): 3 petak sudah ditanam & siap panen oleh Bu Melati, beberapa bibit. */
 export function startLapak() {
@@ -147,17 +126,12 @@ export function tickLapak() {
 }
 
 /**
- * Jaring pengaman cozy: kalau pemain tidak punya apa pun untuk melanjutkan (tak ada tanaman, bibit, tangkai cukup,
- * maupun buket), Mbak Sekar menitipkan 2 bibit mawar. Tidak pernah ada jalan buntu.
+ * Jaring pengaman cozy: kalau pemain tidak punya apa pun untuk ditanam, Mbak Sekar menitipkan 2 bibit mawar.
+ * (Sejak toko v2 bahan dasar buket tak terbatas, jadi jualan tidak pernah macet; ini hanya untuk kebun.)
  */
 function spareSeeds() {
   const L = lp()
-  // (bibit sudah gratis di cozy v2; jaring ini tetap ada supaya pemain yang belum menemukan tombol bibit tidak macet)
-  const stuck =
-    !L.plots.some((p) => p.s) &&
-    !SEED_IDS.some((s) => (L.seeds[s] ?? 0) > 0) &&
-    !SEED_IDS.some((s) => (L.barn[s] ?? 0) >= STEMS.kecil) &&
-    L.shelf.length === 0
+  const stuck = !L.plots.some((p) => p.s) && !SEED_IDS.some((s) => (L.seeds[s] ?? 0) > 0) && !SEED_IDS.some((s) => (L.barn[s] ?? 0) >= STEMS.kecil)
   if (stuck) put({ seeds: addTo(L.seeds, 'mawar', 2) })
 }
 
@@ -207,7 +181,7 @@ export function harvestAll() {
 export const seedStock = () => plotsOf(lp().served)
 export function buySeed(s: SeedId, n = 1): boolean {
   const L = lp()
-  if (levelOf(L.served) < FARM_SEEDS[s].level || (L.seeds[s] ?? 0) + n > seedStock()) return false
+  if (!seedOpen(s) || (L.seeds[s] ?? 0) + n > seedStock()) return false
   put({ seeds: addTo(L.seeds, s, n) })
   return true
 }
@@ -218,111 +192,19 @@ export function ensurePlots() {
   if (L.plots.length < want) put({ plots: [...L.plots, ...Array.from({ length: want - L.plots.length }, () => ({ s: null, g: 0, w: '' }))] })
 }
 
-// ---------------------------------------------------------------------------------------------- rangkai cepat
-export function starsOf(f: SeedId, paper: string, ribbon: string) {
-  const [mp, mr] = MATCH[f]
+// ---------------------------------------------------------------------------------------------- harga & cocok
+export function starsOf(f: MenuId, paper: string, ribbon: string) {
+  const [mp, mr] = menuOf(f).match
   return 1 + (paper === mp || ribbon === mr ? 1 : 0) + (paper === mp && ribbon === mr ? 1 : 0)
 }
-export function canArrange(f: SeedId, big: boolean) {
-  const L = lp()
-  return (L.barn[f] ?? 0) >= STEMS[big ? 'besar' : 'kecil'] && L.shelf.length < SHELF_MAX
-}
-export function arrange(f: SeedId, big: boolean, paper: string, ribbon: string): Bq | null {
-  if (!canArrange(f, big)) return null
-  const L = lp()
-  const bq: Bq = { f, big, stars: starsOf(f, paper, ribbon), paper, ribbon }
-  put({ barn: addTo(L.barn, f, -STEMS[big ? 'besar' : 'kecil']), shelf: [...L.shelf, bq], made: L.made + 1 })
-  return bq
-}
-
-// ---------------------------------------------------------------------------------------------- pelanggan
-export interface Customer {
-  key: string
-  who: string
-  reg: RegId | null
-  want: SeedId | null // null = "buket apa saja"
+export interface Want {
+  want: MenuId | null // null = "buket apa saja"
   big: boolean
-  line: string
 }
-/** 5-7 pelanggan per buka lapak, diundi dari tanggal + nomor sesi hari itu. Maks 3 terlihat sekaligus (UI). */
-export function customersFor(date: string, sess: number): Customer[] {
-  const r = rngOf(`lapak-${date}-${sess}`)
-  const n = 5 + Math.floor(r() * 3)
-  const out: Customer[] = []
-  // janji kartu Kabar Desa ditepati: tamu hari ini selalu pelanggan pertama di buka lapak pertama
-  if (sess === 1) {
-    const v = visitorOf(date)
-    out.push({ key: `${sess}-v`, who: REGULARS[v].name, reg: v, want: REGULARS[v].fav, big: false, line: REGULARS[v].hello })
-  }
-  for (let i = out.length; i < n; i++) {
-    const reg = r() < 0.55 ? pickOf(REG_IDS, r) : null
-    const big = r() < 0.3
-    if (reg) {
-      const R = REGULARS[reg]
-      const fav = r() < 0.75
-      out.push({ key: `${sess}-${i}`, who: R.name, reg, want: fav ? R.fav : null, big, line: fav ? R.hello : 'Buket apa saja, yang cantik.' })
-    } else {
-      const want = r() < 0.5 ? pickOf(SEED_IDS.filter((s) => s !== 'lavender'), r) : null
-      out.push({ key: `${sess}-${i}`, who: pickOf(WALKERS, r), reg: null, want, big, line: want ? `Ada ${FARM_SEEDS[want].name.toLowerCase()}?` : 'Mau buket buat di meja, apa saja boleh.' })
-    }
-  }
-  return out
-}
-export const fits = (c: Pick<Customer, 'want' | 'big'>, b: Bq) => (!c.want || b.f === c.want) && (!c.big || b.big)
-export const tipOf = (b: Bq) => Math.max(0, Math.min(2, b.stars - 1)) // tip +0/+1/+2
-export const priceOf = (b: Bq, c?: Pick<Customer, 'want'>) => (b.big ? PRICE.besar : PRICE.kecil) + (c?.want ? 1 : 0) + tipOf(b)
-
-// lapak yang sedang dibuka (tidak disimpan: menutup lapak di tengah jalan tidak menghilangkan apa pun)
-export const useStall = create<{ queue: Customer[]; served: string[]; left: string[] }>(() => ({ queue: [], served: [], left: [] }))
-export function openStall() {
-  tickLapak()
-  const L = lp()
-  const today = clock.today()
-  const sess = L.sessDay === today ? L.sess + 1 : 1
-  put({ sessDay: today, sess })
-  useStall.setState({ queue: customersFor(today, sess), served: [], left: [] })
-}
-export const visibleCustomers = () => {
-  const st = useStall.getState()
-  return st.queue.filter((c) => !st.served.includes(c.key) && !st.left.includes(c.key)).slice(0, 3)
-}
-export interface SaleResult {
-  pay: number // kelopak yang benar-benar didapat. 0 = batas jualan hari ini lewat → UI menampilkan "+1 cap toko"
-  card?: { reg: RegId; n: number; gift?: string }
-}
-/** serahkan buket rak ke pelanggan. Hanya bila cocok; tidak ada cara "gagal". */
-export function serve(c: Customer, shelfIdx: number): SaleResult | null {
-  const L = lp()
-  const b = L.shelf[shelfIdx]
-  if (!b || !fits(c, b)) return null
-  const pay = earnSale(priceOf(b, c))
-  const regs = { ...L.regs }
-  let card: SaleResult['card']
-  let seeds = L.seeds
-  let gift = 0
-  if (c.reg) {
-    const n = Math.min(5, (regs[c.reg] ?? 0) + 1)
-    const before = regs[c.reg] ?? 0
-    regs[c.reg] = n
-    card = { reg: c.reg, n }
-    // kartu langganan level 3 & 5: hadiah kecil + satu kalimat (sekali)
-    if (n !== before && (n === 3 || n === 5)) {
-      if (n === 3) seeds = addTo(seeds, 'lavender', 2)
-      else gift = CARD_GIFT
-      card.gift = n === 3 ? '2 bibit lavender' : `${CARD_GIFT} ✿`
-    }
-  }
-  if (gift) earnGift(gift)
-  const lvlBefore = levelOf(L.served)
-  put({ shelf: L.shelf.filter((_, k) => k !== shelfIdx), regs, seeds, served: L.served + 1, earned: L.earned + pay })
-  useStall.setState((s) => ({ served: [...s.served, c.key] }))
-  if (levelOf(L.served + 1) > lvlBefore) ensurePlots()
-  return { pay, card }
-}
-/** "besok saja ya": pelanggan pamit tersenyum. Tidak ada rating, tidak ada yang berkurang. */
-export function pass(c: Customer) {
-  useStall.setState((s) => ({ left: [...s.left, c.key] }))
-}
+export const fits = (c: Want, b: Bq) => (!c.want || b.f === c.want) && (!c.big || b.big)
+/** tip +0/+1/+2: bintang pasangan kertas/pita; buket ★ segar (tangkai kebun) = tip penuh +2 */
+export const tipOf = (b: Bq) => Math.max(0, Math.min(2, b.stars - 1 + (b.fresh ? 2 : 0)))
+export const priceOf = (b: Bq, c?: Pick<Want, 'want'>) => (b.big ? PRICE.besar : PRICE.kecil) + (c?.want ? 1 : 0) + tipOf(b)
 
 // ---------------------------------------------------------------------------------------------- papan pesanan
 /** 1 pesanan baru per hari kalender (diundi dari tanggal). Papan maks 3; kalau penuh, menunggu. Tidak kedaluwarsa. */
@@ -335,8 +217,8 @@ export function ensureBoard() {
   if (L.boardDay && dayDiff(L.boardDay, today) < 0) return
   const r = rngOf('papan-' + today)
   const who = pickOf(REG_IDS, r)
-  const open = SEED_IDS.filter((s) => levelOf(L.served) >= FARM_SEEDS[s].level)
-  const o: BoardOrder = { id: today, who, f: r() < 0.5 ? REGULARS[who].fav : pickOf(open, r), big: r() < 0.5 }
+  const open = SEED_IDS.filter((s) => seedOpen(s))
+  const o: BoardOrder = { id: today, who, f: r() < 0.5 ? (REGULARS[who].fav as SeedId) : pickOf(open, r), big: r() < 0.5 }
   put({ board: [...L.board, o], boardDay: today })
 }
 export const boardFits = (o: BoardOrder, b: Bq) => b.f === o.f && b.big === o.big
@@ -347,7 +229,7 @@ export function fulfill(id: string, shelfIdx: number): { pay: number; seed: Seed
   const b = L.shelf[shelfIdx]
   if (!o || !b || !boardFits(o, b)) return null
   const pay = earnSale(priceOf(b, { want: o.f }) * 2)
-  const seed: SeedId = levelOf(L.served) >= 2 ? 'lavender' : REGULARS[o.who].fav
+  const seed: SeedId = seedOpen('lavender') ? 'lavender' : (REGULARS[o.who].fav as SeedId)
   put({ board: L.board.filter((x) => x.id !== id), shelf: L.shelf.filter((_, k) => k !== shelfIdx), seeds: addTo(L.seeds, seed, 1), boardDone: L.boardDone + 1, earned: L.earned + pay })
   return { pay, seed }
 }
@@ -355,7 +237,6 @@ export function fulfill(id: string, shelfIdx: number): { pay: number; seed: Seed
 // ---------------------------------------------------------------------------------------------- kabar desa
 export const visitorOf = (date: string) => pickOf(REG_IDS, rngOf('tamu-' + date))
 export const AWAY_GIFT = 15 // kelopak ✿, TETAP (tidak naik sesuai lama absen)
-export const CARD_GIFT = 20 // kelopak ✿, hadiah kartu langganan penuh (sekali per pelanggan)
 export interface News {
   date: string
   weather: Weather
@@ -401,7 +282,7 @@ export function validLapak(v: unknown): boolean {
   const rec = (r: unknown) => !r || (typeof r === 'object' && Object.entries(r as object).every(([k, n]) => k in FARM_SEEDS && num(n)))
   return (
     (L.plots === undefined || (Array.isArray(L.plots) && L.plots.length <= 18 && L.plots.every((p) => p && (p.s === null || p.s in FARM_SEEDS) && num(p.g) && typeof p.w === 'string'))) &&
-    (L.shelf === undefined || (Array.isArray(L.shelf) && L.shelf.length <= SHELF_MAX && L.shelf.every((b) => b && b.f in FARM_SEEDS && typeof b.big === 'boolean' && num(b.stars)))) &&
+    (L.shelf === undefined || (Array.isArray(L.shelf) && L.shelf.length <= SHELF_MAX && L.shelf.every((b) => b && isMenu(b.f) && typeof b.big === 'boolean' && num(b.stars)))) &&
     (L.board === undefined || (Array.isArray(L.board) && L.board.length <= BOARD_MAX && L.board.every((o) => o && typeof o.id === 'string' && o.who in REGULARS && o.f in FARM_SEEDS))) &&
     rec(L.barn) &&
     rec(L.seeds) &&
@@ -413,5 +294,5 @@ export function validLapak(v: unknown): boolean {
 // hook bot tes (dev / build `--mode hooks`; build biasa: dibuang). Instans modul yang sama dengan yang dipakai game.
 if (HOOKS && !('__lapak' in window))
   Object.assign(window, {
-    __lapak: { clock, tickLapak, startLapak, water, waterAll, plant, harvest, harvestAll, buySeed, arrange, canArrange, openStall, serve, pass, visibleCustomers, fits, fulfill, boardFits, newsToday, seenNews, ensureBoard, validLapak, lp, useStall, weatherOf, weatherNow, visitorOf, FARM_SEEDS, SEED_IDS },
+    __lapak: { clock, tickLapak, startLapak, water, waterAll, plant, harvest, harvestAll, buySeed, fits, fulfill, boardFits, newsToday, seenNews, ensureBoard, validLapak, lp, weatherOf, weatherNow, visitorOf, FARM_SEEDS, SEED_IDS },
   })

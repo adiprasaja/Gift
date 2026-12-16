@@ -2,6 +2,29 @@ import type * as THREE from 'three'
 import { useGame } from '../store'
 import { daytime } from './daytime'
 import { nav } from './nav'
+import { put } from '../lapak'
+import { tick, waitingOf } from '../shop'
+import { MENU, SHELF_CAP, SHOP_DECOR } from '../shopData'
+import { dropToko, enterToko, useToko } from './tokoView'
+
+/** keadaan terberat toko untuk diukur (simpanan sudah dilepas oleh goPoint) */
+function tokoWorst() {
+  const g = useGame.getState()
+  const decor: Record<string, string> = {}
+  const owned: string[] = []
+  for (const sl of SHOP_DECOR.bunga) {
+    const o = sl.opts[sl.opts.length - 1]
+    decor[sl.id] = o.id
+    owned.push(`${sl.id}:${o.id}`)
+  }
+  useGame.setState({ shop: { ...g.shop, bunga: { served: 800, regs: {}, decor, owned, recipes: MENU.map((m) => m.id) } } })
+  const shelf = Array.from({ length: SHELF_CAP }, (_, i) => {
+    const m = MENU[i % MENU.length]
+    return { f: m.id, big: i % 3 === 0, stars: 3, paper: m.match[0], ribbon: m.match[1], fresh: i % 2 === 0 }
+  })
+  // etalase penuh; tidak ada yang dilayani saat mengukur, jadi pelanggan tetap menunggu (kasus terberat)
+  put({ started: true, shelf })
+}
 
 // Pengukur untuk `?perf` (B0). Mati secara bawaan: tanpa `?perf` tidak ada satu pun angka yang dikumpulkan.
 export const PERF = new URLSearchParams(location.search).has('perf')
@@ -76,6 +99,8 @@ export const POINTS = {
   kebun: { at: [26.5, 1.2], yaw: 0 },
   malam: { at: [0, 2.2], yaw: 0, night: true },
   interior: { room: true },
+  // Toko Bunga terburuk: level 10 (etalase 8 penuh), 3 pelanggan menunggu (berdiri + bangku), dekor termahal
+  toko: { toko: true },
 } as const
 export type PointId = keyof typeof POINTS
 
@@ -90,8 +115,20 @@ export function goPoint(id: PointId) {
   const P = POINTS[id]
   const quiet = ['ch1', 'meet', 'dusk', 'night', 'ch4', 'visit-taman', 'visit-pantai', 'visit-candi', 'visit-kebun']
   const g = useGame.getState()
+  if (useToko.getState().on && !('toko' in P)) dropToko()
   useGame.setState({ phase: 'room' in P ? 'interior' : 'world', overlay: null, flags: [...new Set([...g.flags, ...quiet])] })
   daytime.force = 'night' in P ? 2 : 0
+  if ('toko' in P) {
+    tokoWorst()
+    setTimeout(() => {
+      enterToko()
+      // pelanggan datang sampai 3 menunggu (jam sesi dimajukan; tidak ada jam dinding)
+      setTimeout(() => {
+        for (let i = 0; i < 400 && waitingOf().length < 3; i++) tick(0.25)
+        for (let i = 0; i < 16; i++) tick(0.25)
+      }, 900)
+    }, 400)
+  }
   if ('at' in P) {
     // adegan bisa baru dipasang: posisi ditaruh setelah penempatan bawaan
     setTimeout(() => {

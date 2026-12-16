@@ -54,6 +54,7 @@ import { CloudAsk } from './ui/SavePanel'
 import DevSkip from './ui/DevSkip' // DEV: hapus bersama ui/DevSkip.tsx
 import { Compass, MusicButton, PauseButton, PauseMenu, Tutorial, useGlobalKeys } from './ui/GameUi'
 import { HOOKS } from './hooks'
+import { useToko } from './world/tokoView'
 import { HideHud, RideChip, TodPicker } from './ui/CozyHud'
 import { CameraButton, DeliveryChip, DeliveryOffer, PhotoHud } from './ui/Fase3Hud'
 
@@ -63,7 +64,8 @@ const PERF = new URLSearchParams(location.search).has('perf')
 const PerfPanel = lazy(() => import('./ui/PerfPanel'))
 // dunia harian Fase 1: panel kebun/lapak/kabar dimuat malas (bundle awal tidak bertambah)
 const KebunPanel = lazy(() => import('./apps/Harian').then((m) => ({ default: m.KebunPanel })))
-const LapakPanel = lazy(() => import('./apps/Harian').then((m) => ({ default: m.LapakPanel })))
+// Fase 3 cozy v2: HUD Toko Bunga (target pelanggan/etalase/rangkai + buku toko) dimuat malas
+const TokoHud = lazy(() => import('./ui/TokoHud'))
 const KabarCard = lazy(() => import('./apps/Harian').then((m) => ({ default: m.KabarCard })))
 const EASE = [0.22, 1, 0.36, 1] as const
 const PUZZLE = { ticket: Ticket, prambanan: Stars, cake: Cipher, route: Route }
@@ -722,13 +724,6 @@ function Overlays() {
           </Suspense>
         </RetroWindow>
       )}
-      {overlay === 'lapak' && (
-        <RetroWindow key="lapak" title="Lapak Bunga" onClose={close} className="app-harian">
-          <Suspense fallback={null}>
-            <LapakPanel onClose={close} />
-          </Suspense>
-        </RetroWindow>
-      )}
       {overlay === 'kabar' && useKabar.getState().news && (
         <RetroWindow key="kabar" title="Kabar Desa hari ini" className="app-kabar">
           <Suspense fallback={null}>
@@ -740,7 +735,14 @@ function Overlays() {
   )
 }
 
-const WORLD_PHASES: Phase[] = ['start', 'end', 'intro', 'world', 'puzzle', 'solved', 'lock', 'opening', 'interior', 'conclusion']
+/** tirai hitam 0,3 dtk masuk/keluar Toko Bunga (adegan dibangun saat layar hitam) */
+function TokoFade() {
+  const fade = useToko((t) => t.fade)
+  if (fade === 'none') return null
+  return <div className={`toko-fade toko-fade-${fade}`} aria-hidden />
+}
+
+const WORLD_PHASES: Phase[] =['start', 'end', 'intro', 'world', 'puzzle', 'solved', 'lock', 'opening', 'interior', 'conclusion']
 
 export default function App() {
   const phase = useGame((s) => s.phase)
@@ -749,6 +751,9 @@ export default function App() {
   const go = useGame((s) => s.go)
   const overlay = useGame((s) => s.overlay)
   const finale = useFinale((f) => f.step !== 'off')
+  // adegan Toko Bunga: HUD desa disembunyikan, HUD toko yang tampil
+  const toko = useToko((t) => t.on)
+  const free = !overlay && !toko
   const msg = useToast((s) => s.msg)
   const toastKey = useToast((s) => s.key)
   // kado pembuka: hanya saat halaman baru dibuka ke layar judul (bukan dari hook dev ?phase=)
@@ -829,18 +834,24 @@ export default function App() {
           (phase === 'world' || phase === 'interior') && <Fallback />
         ))}
 
-      {(phase === 'world' || phase === 'lock') && <Hud />}
-      {(phase === 'world' || phase === 'interior') && !overlay && <NearPrompt />}
-      {(phase === 'world' || phase === 'interior') && !overlay && <Quest />}
-      {phase === 'world' && !overlay && <ChallengeHud />}
-      {phase === 'world' && !overlay && <HideHud />}
-      {phase === 'world' && !overlay && <TodPicker />}
-      {phase === 'world' && !overlay && <RideChip />}
-      {phase === 'world' && !overlay && <FestivalHud />}
-      {phase === 'world' && !overlay && <FestivalChip />}
-      {phase === 'world' && !overlay && <DeliveryOffer />}
-      {phase === 'world' && !overlay && <DeliveryChip />}
-      {hasWebGL && <PhotoHud />}
+      {(phase === 'world' || phase === 'lock') && !toko && <Hud />}
+      {(phase === 'world' || phase === 'interior') && free && <NearPrompt />}
+      {(phase === 'world' || phase === 'interior') && free && <Quest />}
+      {phase === 'world' && free && <ChallengeHud />}
+      {phase === 'world' && free && <HideHud />}
+      {phase === 'world' && free && <TodPicker />}
+      {phase === 'world' && free && <RideChip />}
+      {phase === 'world' && free && <FestivalHud />}
+      {phase === 'world' && free && <FestivalChip />}
+      {phase === 'world' && free && <DeliveryOffer />}
+      {phase === 'world' && free && <DeliveryChip />}
+      {hasWebGL && !toko && <PhotoHud />}
+      {phase === 'world' && toko && (
+        <Suspense fallback={null}>
+          <TokoHud />
+        </Suspense>
+      )}
+      <TokoFade />
       {phase === 'opening' && <div className="fade-white" aria-hidden />}
 
       <AnimatePresence>{(phase === 'start' || phase === 'end') && gift !== 'wrap' && <Title key="title" fromGift={gift === 'reveal'} />}</AnimatePresence>
@@ -880,19 +891,19 @@ export default function App() {
           <PauseButton />
         </div>
       )}
-      {(phase === 'world' || phase === 'interior') && hasWebGL && !overlay && !finale && <Compass high={phase === 'interior'} />}
-      {hasWebGL && <Tutorial />}
+      {(phase === 'world' || phase === 'interior') && hasWebGL && free && !finale && <Compass high={phase === 'interior'} />}
+      {hasWebGL && !toko && <Tutorial />}
       <PauseMenu />
-      <CloudAsk hold={gift !== 'off' || !!overlay || finale} />
-      {phase === 'world' && hasWebGL && <HeartCount />}
-      {(phase === 'world' || phase === 'interior') && !finale && <JournalButton />}
-      {(phase === 'world' || phase === 'interior') && hasWebGL && !overlay && !finale && <JumpButton />}
-      {hasWebGL && <CameraButton />}
-      {phase === 'world' && <ErrandChip />}
-      {phase === 'world' && !overlay && !finale && <EndlessHud />}
-      {phase === 'world' && <KabarTrigger />}
+      <CloudAsk hold={gift !== 'off' || !!overlay || finale || toko} />
+      {phase === 'world' && hasWebGL && !toko && <HeartCount />}
+      {(phase === 'world' || phase === 'interior') && !finale && !toko && <JournalButton />}
+      {(phase === 'world' || phase === 'interior') && hasWebGL && free && !finale && <JumpButton />}
+      {hasWebGL && !toko && <CameraButton />}
+      {phase === 'world' && !toko && <ErrandChip />}
+      {phase === 'world' && free && !finale && <EndlessHud />}
+      {phase === 'world' && !toko && <KabarTrigger />}
       <ItemBanner />
-      {(phase === 'world' || phase === 'interior') && !overlay && !finale && <CatMenu />}
+      {(phase === 'world' || phase === 'interior') && free && !finale && <CatMenu />}
       {(phase === 'world' || phase === 'interior') && <Dialog />}
       <ChapterCard />
       <PhaseWipe />

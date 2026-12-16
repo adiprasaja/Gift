@@ -17,6 +17,7 @@ import { PAINT, setInkMask } from './toon'
 import { nav } from './nav'
 import { useReady } from './ready'
 import { useFinale } from '../theater'
+import { useToko } from './tokoView'
 
 // Sentuhan akhir gaya cel: garis tepi dari depth, cahaya terang sedikit berpendar (bloom), warna hangat &
 // lembut (color grade). Shader & urutan pass ada di CelPipeline.ts; kualitas turun/naik otomatis di tier.ts.
@@ -204,7 +205,8 @@ function FullPost() {
     postState.shadowHz = tier.shadowHz
     // suasana warna mengikuti waktu hari (desa) atau lampu hangat (ruang nonton)
     const u = cel.uniforms
-    const room = nav.scene === 'room'
+    // Toko Bunga (Fase 3) memakai suasana hangat ruang dalam, sama dengan ruang nonton (hanya nilai uniform)
+    const room = nav.scene === 'room' || useToko.getState().on
     const v = Math.max(0, daytime.v)
     let A: Mood = MOOD.day
     let B: Mood = MOOD.dusk

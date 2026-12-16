@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RefCache } from './lru'
 
 // Wajah boneka dilukis di kanvas lalu ditempel pada "topeng" berbentuk irisan kepala,
 // jadi mata/mulut/pipi selalu menempel di kulit. Gaya: mata oval kecil + satu kilau, alis tipis,
@@ -517,16 +518,18 @@ export function hairTexture() {
   return strands
 }
 
-const faceCache = new Map<string, Record<Expr, THREE.CanvasTexture>>()
+// 8 ekspresi × kanvas 512² per wajah. Alis diturunkan dari warna rambut, jadi tiap warna = 8 tekstur baru:
+// wajib berhitung-referensi + LRU + dispose (GRILL K2/T-d). Wajah yang menganggur dibuang setelah FACE_IDLE lainnya.
+export const FACE_IDLE = 4
+export const faceCache = new RefCache<Record<Expr, THREE.CanvasTexture>>(FACE_IDLE, (r) => new Set(Object.values(r)).forEach((t) => t.dispose()))
+export const faceKey = (f: FaceSpec) => JSON.stringify(f)
+/** ambil tekstur wajah + catat satu pemakai. Pasangkan dengan faceCache.release(faceKey(f)). */
 export function faceTextures(f: FaceSpec) {
-  const key = JSON.stringify(f)
-  let hit = faceCache.get(key)
-  if (!hit) {
-    hit = {} as Record<Expr, THREE.CanvasTexture>
+  return faceCache.acquire(faceKey(f), () => {
+    const hit = {} as Record<Expr, THREE.CanvasTexture>
     for (const e of EXPRS) hit[e] = e === 'calm' && !f.princess ? hit.happy : drawFace(f, e)
-    faceCache.set(key, hit)
-  }
-  return hit
+    return hit
+  })
 }
 
 // Kain bertekstur cat: sapuan halus & serat tipis, dipakai sebagai map (dikalikan warna kain).

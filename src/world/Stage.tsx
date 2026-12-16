@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useStore, useThree, type ThreeEvent } from '@react-three/fiber'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { HOOKS } from '../hooks'
 import { installBoxCull, shadowOnlyPass } from './batch'
@@ -50,6 +50,9 @@ import { useCh } from './chState'
 import { usePause } from '../settings'
 import { Waypoint } from './Waypoint'
 import { live, PLACE_NAME } from './objective'
+import { dropToko, useToko } from './tokoView'
+// adegan Toko Bunga dimuat malas: bundle desa tidak bertambah
+const TokoWorld = lazy(() => import('./Toko'))
 
 // jalan santai (tanpa lari): dunia lebih luas terasa sebagai perjalanan
 const SPEED = 2.15
@@ -1186,6 +1189,11 @@ export default function Stage() {
   // Semua jendela overlay (RetroWindow) punya latar gelap + blur penuh layar: dunia di belakangnya cukup dibekukan
   // di frame terakhir. Dulu hanya 4 jendela; florist, jurnal, layangan, festival, surat, lapak, kabar desa ikut berhenti.
   const covered = phase === 'puzzle' || overlay !== null
+  // Toko Bunga (Fase 3): adegan sendiri menggantikan dunia desa; keluar otomatis kalau fase berganti
+  const toko = useToko((t) => t.on)
+  useEffect(() => {
+    if (phase !== 'world' && useToko.getState().on) dropToko()
+  }, [phase])
   return (
     // "graded": color grade dikerjakan shader GRADE (Post), jadi filter CSS kanvas dimatikan supaya
     // saturasi/kontras tidak ditumpuk dua kali. Mode ringan (tanpa post) tetap memakai filter CSS.
@@ -1219,7 +1227,13 @@ export default function Stage() {
         gl={{ antialias: LITE, depth: LITE, stencil: false, toneMapping: TONE_MAPPING, toneMappingExposure: TONE_EXPOSURE }}
       >
         <FreezeFrames />
-        <World key={scene} scene={scene} />
+        {toko && phase === 'world' ? (
+          <Suspense fallback={null}>
+            <TokoWorld />
+          </Suspense>
+        ) : (
+          <World key={scene} scene={scene} />
+        )}
       </Canvas>
       {/* fade lembut tiap pindah adegan (desa ↔ rumah) */}
       <div key={scene} className={'scene-fade' + (ready ? '' : ' hold')} aria-hidden />

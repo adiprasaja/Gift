@@ -2,11 +2,12 @@ import { useFrame } from '@react-three/fiber'
 import { forwardRef, useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { Build, Look, Rig } from '../content'
+import { LOOKS, type Build, type Look, type Rig } from '../content'
 import { useDialog, voice, type Emotion } from '../dialog'
-import { faceTextures, HAIR_BASE, hairTexture, laceTexture, pleatTexture, type Expr } from './dollArt'
+import { faceCache, faceKey, faceTextures, HAIR_BASE, hairTexture, laceTexture, pleatTexture, type Expr, type FaceSpec } from './dollArt'
 import { LITE } from './quality'
 import { LIVE, skinRigid } from './batch'
+import { RefCache } from './lru'
 import { DYN_CASTERS, sunShadow } from './cull'
 import { toon, toonClean, toonSoft } from './toon'
 
@@ -918,10 +919,17 @@ function plan(look: Look, rig: Rig): Plan {
 }
 
 // Gabungkan bagian satu sendi per material (sedikit draw call) + satu garis tepi
-const mergedCache = new Map<string, { m: Mat; g: THREE.BufferGeometry }[] & { ink?: THREE.BufferGeometry }>()
+// berhitung-referensi + LRU (GRILL K2): kuncinya bentuk (gaya rambut/gaun/aksesori/rig), bukan warna, tapi tetap
+// dibuang kalau sudah lama tidak dipakai tokoh mana pun
+type Merged = { m: Mat; g: THREE.BufferGeometry }[] & { ink?: THREE.BufferGeometry }
+export const mergedCache = new RefCache<Merged>(40, (hit) => {
+  for (const e of hit) e.g.dispose()
+  hit.ink?.dispose()
+})
 function merged(key: string, parts: Part[]) {
-  let hit = mergedCache.get(key)
-  if (hit) return hit
+  return mergedCache.acquire(key, () => mergeParts(parts))
+}
+function mergeParts(parts: Part[]): Merged {
   const by = new Map<Mat, THREE.BufferGeometry[]>()
   const inks: THREE.BufferGeometry[] = []
   const norm = (g: THREE.BufferGeometry) => {
@@ -937,11 +945,10 @@ function merged(key: string, parts: Part[]) {
     by.get(p.m)!.push(g)
     if (p.ink) inks.push(g)
   }
-  hit = [...by.entries()].map(([m, gs]) => ({ m, g: mergeGeometries(gs)! })) as { m: Mat; g: THREE.BufferGeometry }[] & { ink?: THREE.BufferGeometry }
+  const hit = [...by.entries()].map(([m, gs]) => ({ m, g: mergeGeometries(gs)! })) as { m: Mat; g: THREE.BufferGeometry }[] & { ink?: THREE.BufferGeometry }
   if (inks.length) hit.ink = mergeGeometries(inks)!
   for (const e of hit) e.g.computeBoundingSphere()
   hit.ink?.computeBoundingSphere()
-  mergedCache.set(key, hit)
   return hit
 }
 
@@ -983,11 +990,12 @@ const tmpQ = new THREE.Quaternion()
 const tmpE = new THREE.Euler()
 const JOINTS: Joint[] = ['hips', 'skirt', 'torso', 'head', 'hairBack', 'shL', 'shR', 'elL', 'elR', 'thL', 'thR', 'knL', 'knR']
 
-export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, speed, wave = false, position, rotation = 0, scale = 1, hold, sit, who, attend, act }, ref) {
-  const rig = look.rig ?? defaultRig(look)
-  const pl = useMemo(() => plan(look, rig), [look, rig])
-  // bangun hierarki sendi (geometri & material dipakai bersama antar-instance)
-  const built = useMemo(() => {
+/**
+ * Bangun hierarki sendi satu tokoh (geometri & tekstur dari cache berhitung-referensi). Setiap buildDoll WAJIB
+ * dipasangkan dengan release(): melepas kulit, wajah, geometri gabungan, dan material wajah (faceMat di-clone per
+ * build, dulu tidak pernah di-dispose — GRILL K2(c)).
+ */
+export function buildDoll(look: Look, rig: Rig, pl: Plan) {
     const mats: Record<Mat, THREE.Material> = {
       skin: toonSoft(look.skin, rig.princess ? 0.16 : 0.08), // Fase 2: kulit lebih terang & netral, glow diturunkan supaya wajah tidak berpendar (bloom)
       frill: clothDouble(look.top),
@@ -1019,9 +1027,11 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
     }
     for (const j of JOINTS) (pl.parent[j] === 'root' ? root : J[pl.parent[j] as Joint]).add(J[j])
     const key = JSON.stringify([look.hairStyle, look.dress, look.acc, rig])
+    const mkeys: string[] = []
     for (const j of JOINTS) {
       if (!pl.parts[j].length) continue
       const mg = merged(key + j, pl.parts[j])
+      mkeys.push(key + j)
       for (const { m, g } of mg) {
         const mesh = new THREE.Mesh(g, mats[m])
         mesh.castShadow = true
@@ -1034,7 +1044,7 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
       }
     }
     // wajah: tekstur lukis per ekspresi
-    const faces = faceTextures({
+    const spec: FaceSpec = {
       skin: look.skin,
       brow: rig.brow === 'bushy' ? shade(look.hair, 0.85) : '#' + new THREE.Color(look.hair).lerp(new THREE.Color('#7a4a38'), 0.4).getHexString(),
       eyes: rig.eyes ?? 1,
@@ -1044,7 +1054,8 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
       glasses: !!look.acc?.includes('glasses'),
       princess: !!rig.princess,
       stache: rig.beard ? (rig.beard === 'full' ? '#f4efe6' : shade(look.hair, 0.9)) : null,
-    })
+    }
+    const faces = faceTextures(spec)
     const faceMat = toonSoft('#ffffff').clone()
     faceMat.map = faces.neutral
     faceMat.transparent = true
@@ -1071,9 +1082,48 @@ export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, 
       else m.visible = false
     }
     root.add(...skin.meshes)
-    return { root, J, faces, faceMat, handA, k, skin }
+    let done = false
+    const release = () => {
+      if (done) return
+      done = true
+      skin.dispose()
+      faceMat.dispose()
+      faceCache.release(faceKey(spec))
+      for (const k of mkeys) mergedCache.release(k)
+    }
+    return { root, J, faces, faceMat, handA, k, skin, release }
+}
+
+// --- pin: tokoh/gaun cerita tidak pernah dibuang; pelanggan toko dipin selama di toko (PLAN R3/R11)
+const held = new Map<Look, { n: number; release: () => void }>()
+/** bangun sekali (biasanya saat layar fade/hitam) lalu tahan di cache sampai releaseLook */
+export function holdLook(look: Look) {
+  const h = held.get(look)
+  if (h) return void h.n++
+  const rig = look.rig ?? defaultRig(look)
+  const d = buildDoll(look, rig, plan(look, rig))
+  held.set(look, { n: 1, release: d.release })
+}
+export function releaseLook(look: Look) {
+  const h = held.get(look)
+  if (!h || STORY_LOOKS.has(look)) return
+  if (--h.n > 0) return
+  held.delete(look)
+  h.release()
+}
+// gaun & tokoh cerita: dipin begitu pertama kali dibangun (tidak menambah build di awal game)
+const STORY_LOOKS = new Set<Look>(Object.values(LOOKS))
+export const heldLooks = () => held.size
+
+export const Chibi = forwardRef<THREE.Group, ChibiProps>(function Chibi({ look, speed, wave = false, position, rotation = 0, scale = 1, hold, sit, who, attend, act }, ref) {
+  const rig = look.rig ?? defaultRig(look)
+  const pl = useMemo(() => plan(look, rig), [look, rig])
+  // bangun hierarki sendi (geometri & material dipakai bersama antar-instance)
+  const built = useMemo(() => {
+    if (STORY_LOOKS.has(look) && !held.has(look)) holdLook(look)
+    return buildDoll(look, rig, pl)
   }, [pl, look, rig])
-  useEffect(() => () => built.skin.dispose(), [built])
+  useEffect(() => () => built.release(), [built])
 
   const outer = useRef<THREE.Group>(null)
   const char = useRef<THREE.Group>(null)

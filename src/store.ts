@@ -7,6 +7,7 @@ import { legacyBook, type FishBook } from './fishdata'
 import type { Orders } from './orders'
 import { migrate, SHOP0, SV, WALLET0, type ShopSave, type WalletSave } from './migrate'
 import { dayKey } from './rng'
+import type { MenuId } from './shopData'
 
 export type Phase =
   | 'start' // layar pertama, menunggu ketukan (gesture untuk audio iOS)
@@ -24,7 +25,7 @@ export type Phase =
   | 'end'
 
 // Jendela yang bisa dibuka di atas dunia atau rumah tanpa pindah fase.
-export type Overlay = 'letter' | 'wish' | 'arcade' | 'photobooth' | 'florist' | 'journal' | 'fishing' | 'bakery' | 'kite' | 'festival' | 'kebun' | 'lapak' | 'kabar' | null
+export type Overlay = 'letter' | 'wish' | 'arcade' | 'photobooth' | 'florist' | 'journal' | 'fishing' | 'bakery' | 'kite' | 'festival' | 'kebun' | 'kabar' | null
 // tiga gulungan film proyektor yang tercecer di desa
 export type ReelId = 'roti' | 'laut' | 'cotton'
 // kue yang dihias di dapur Pak Roti, nanti muncul di meja ruang nonton
@@ -117,11 +118,12 @@ export interface Plot {
   w: string // tanggal terakhir disiram
 }
 export interface Bq {
-  f: SeedId
+  f: MenuId // bunga / jenis buket (menu toko, shopData.ts). Simpanan lama hanya berisi SeedId (subset).
   big: boolean
   stars: number // 1..3 → tip +0..+2
   paper: string
   ribbon: string
+  fresh?: boolean // buket ★ segar dari tangkai kebun (tip penuh)
 }
 export interface BoardOrder {
   id: string // tanggal muncul (YYYY-MM-DD); tidak kedaluwarsa

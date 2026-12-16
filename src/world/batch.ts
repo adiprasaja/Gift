@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { CAST_MIN } from './kit/build'
 import { DYN_CASTERS, perfOpt, sunShadow } from './cull'
 import { HOOKS } from '../hooks'
+import { RefCache } from './lru'
 
 // Penggabung draw call (pass cel iter4). Dua alat, keduanya tidak mengubah bentuk maupun warna:
 //  - bakeStatic: benda diam di bawah satu grup digabung per jenis material (& per petak dunia).
@@ -426,13 +427,22 @@ export function mergeParts<T extends { geometry: THREE.BufferGeometry; material:
 }
 
 // ---------------------------------------------------------------------------
-const skins = new Map<unknown, THREE.BufferGeometry[]>()
+// Geometri kulit per bentuk+warna tokoh. Kuncinya memuat warna (Chibi: JSON [look, rig]), jadi wajib LRU + dispose
+// (GRILL K2): tokoh yang tidak tampil lagi dibuang setelah SKIN_IDLE kulit lain menganggur. Tokoh cerita & pelanggan
+// toko dipin lewat holdLook() (Chibi.tsx).
+export const SKIN_IDLE = 6
+export const skins = new RefCache<THREE.BufferGeometry[]>(SKIN_IDLE, (gs) => gs.forEach((g) => g.dispose()))
 /**
  * Ubah mesh-mesh di bawah sendi (grup) jadi SkinnedMesh di `root`. Sendi = induk tiap mesh.
  * `key` = penanda bentuk (geometri hasil dipakai bersama antar-tokoh yang sama). `skip` = mesh yang
  * tetap sendiri (wajah, kumis). Mengembalikan mesh baru & mesh asal.
  */
-export function skinRigid(root: THREE.Object3D, key: unknown, bound: THREE.Sphere, skip: (m: THREE.Mesh) => boolean = () => false) {
+const objKeys = new WeakMap<object, string>()
+let objN = 0
+// kunci objek (model kucing) → string tetap per objek
+const keyOf = (k: unknown) => (typeof k === 'string' ? k : k && typeof k === 'object' ? (objKeys.get(k) ?? (objKeys.set(k, `#obj${++objN}`), objKeys.get(k)!)) : String(k))
+export function skinRigid(root: THREE.Object3D, rawKey: unknown, bound: THREE.Sphere, skip: (m: THREE.Mesh) => boolean = () => false) {
+  const key = keyOf(rawKey)
   const bones: THREE.Object3D[] = []
   const groups = new Map<string, Src[]>()
   root.traverse((o) => {
@@ -446,11 +456,8 @@ export function skinRigid(root: THREE.Object3D, key: unknown, bound: THREE.Spher
     if (!list) groups.set(k, (list = []))
     list.push({ mesh, at: mesh.matrix.clone(), bone: bones.indexOf(b) })
   })
-  let geos = skins.get(key)
-  if (!geos) {
-    geos = [...groups.values()].map((l) => mergeSources(l, true))
-    skins.set(key, geos)
-  }
+  const geos = skins.acquire(key, () => [...groups.values()].map((l) => mergeSources(l, true)))
+  let released = false
   // verteks disimpan dalam ruang sendi masing-masing → matriks balik tulang = identitas
   const skeleton = new THREE.Skeleton(
     bones as THREE.Bone[],
@@ -471,7 +478,16 @@ export function skinRigid(root: THREE.Object3D, key: unknown, bound: THREE.Spher
     for (const s of list) sources.push(s.mesh)
     return out
   })
-  return { meshes, sources, dispose: () => skeleton.dispose() }
+  return {
+    meshes,
+    sources,
+    dispose: () => {
+      skeleton.dispose()
+      if (released) return
+      released = true
+      skins.release(key)
+    },
+  }
 }
 
 /**

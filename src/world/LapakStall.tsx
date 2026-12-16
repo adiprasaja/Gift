@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { FARM_SEEDS, lapakOpen } from '../lapak'
+import { lapakOpen } from '../lapak'
+import { menuOf, type MenuId } from '../shopData'
 import { useGame } from '../store'
 import { LAPAK_AT, PAPAN_AT } from './layout'
 import { leafPuff } from './Props'
@@ -12,7 +13,7 @@ import { toon } from './toon'
 
 const STRIPE = ['#f6b3c4', '#fffaf2']
 
-function Stall({ shelf }: { shelf: { f: keyof typeof FARM_SEEDS }[] }) {
+function Stall({ shelf }: { shelf: { f: MenuId }[] }) {
   const wood = toon('#c99363')
   const dark = toon('#8a5a3b')
   const W = 1.8
@@ -48,7 +49,7 @@ function Stall({ shelf }: { shelf: { f: keyof typeof FARM_SEEDS }[] }) {
           <mesh material={toon('#a7c4e0')} position={[0, 0.08, 0]}>
             <cylinderGeometry args={[0.09, 0.07, 0.16, 7]} />
           </mesh>
-          <mesh material={toon(FARM_SEEDS[b.f].color)} position={[0, 0.24, 0]} scale={[1, 0.75, 1]}>
+          <mesh material={toon(menuOf(b.f).colors[0])} position={[0, 0.24, 0]} scale={[1, 0.75, 1]}>
             <primitive object={leafPuff(0.12)} attach="geometry" />
           </mesh>
         </group>
